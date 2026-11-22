@@ -484,6 +484,7 @@ const state = {
   abaCadastros: "dizimistas",
   cadastroDizimistaComunidade: "",
   cadastroDizimistaBusca: "",
+  cadastroDizimistaOrdem: "nome", // "nome" (alfabética) ou "codigo"
   dizimistaEditandoId: null,
   novoDizimistaAberto: false,
   usuarioFormAberto: false,
@@ -3384,6 +3385,10 @@ function renderCadastroDizimistas() {
           <input type="text" id="cd-busca" placeholder="Nome ou código..." />
         </div>
       </div>
+      <div class="pill-toggle" id="cd-ordem-toggle" style="margin:2px 0 12px;" role="group" aria-label="Ordenar a lista">
+        <button type="button" data-ordem="nome" class="${state.cadastroDizimistaOrdem === "nome" ? "ativo" : ""}">Ordem alfabética</button>
+        <button type="button" data-ordem="codigo" class="${state.cadastroDizimistaOrdem === "codigo" ? "ativo" : ""}">Por código</button>
+      </div>
       <div id="cd-lista">Carregando...</div>
     </div>
     <details class="cartao recolhivel">
@@ -3543,6 +3548,7 @@ async function carregarCadastroDizimistas(anexar = false) {
   const params = new URLSearchParams();
   if (comunidadeId) params.set("comunidade_id", comunidadeId);
   if (busca) params.set("busca", busca);
+  params.set("ordem", state.cadastroDizimistaOrdem);
   params.set("limite", TAM_PAGINA);
   params.set("offset", state.cadastroPagina * TAM_PAGINA);
 
@@ -3565,7 +3571,7 @@ async function carregarCadastroDizimistas(anexar = false) {
     }
 
     const linhaContagem = document.getElementById("cd-contagem-linha");
-    if (linhaContagem) linhaContagem.textContent = `Mostrando ${carregados} de ${total} — em ordem alfabética`;
+    if (linhaContagem) linhaContagem.textContent = `Mostrando ${carregados} de ${total} — ${state.cadastroDizimistaOrdem === "codigo" ? "por código" : "em ordem alfabética"}`;
 
     const btnMaisAntigo = document.getElementById("cd-mais");
     if (btnMaisAntigo) btnMaisAntigo.remove();
@@ -3613,6 +3619,13 @@ function attachCadastroDizimistasHandlers() {
   carregarCadastroDizimistas();
   carregarCompletude();
   carregarContagem();
+  document.querySelectorAll("#cd-ordem-toggle button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.cadastroDizimistaOrdem = btn.dataset.ordem;
+      document.querySelectorAll("#cd-ordem-toggle button").forEach((b) => b.classList.toggle("ativo", b === btn));
+      carregarCadastroDizimistas();
+    });
+  });
   document.getElementById("cd-comunidade").addEventListener("change", () => {
     carregarCadastroDizimistas();
     carregarCompletude();
