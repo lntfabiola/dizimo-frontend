@@ -276,6 +276,21 @@
   .filtros { display: flex; gap: 12px; margin-bottom: 16px; max-width: 460px; }
   .filtros .campo { flex: 1; min-width: 0; margin: 0; }
 
+  /* ---------- Separação por forma de pagamento (dinheiro / Pix / cartão) ---------- */
+  .forma-linha { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+  .forma-linha:last-child { border-bottom: none; }
+  .forma-linha i { flex: none; width: 12px; height: 12px; border-radius: 3px; }
+  .forma-linha span { flex: 1; }
+  .forma-linha small { min-width: 38px; text-align: right; color: var(--muted); font-size: 12.5px; }
+  .forma-linha b { font-family: 'IBM Plex Mono', monospace; font-weight: 600; min-width: 92px; text-align: right; }
+  .forma-linha.zero { opacity: .5; }
+  .forma-barra { margin: 10px 0 4px; }
+  .forma-titulo { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 14px 0 2px; font-size: 13px; color: var(--muted); }
+  .forma-titulo b { color: var(--ink); font-family: 'IBM Plex Mono', monospace; font-size: 14px; }
+  .total-destaque { border: 1.5px solid var(--brick); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 4px; }
+  .total-destaque .label { font-size: 13px; color: var(--muted); }
+  .total-destaque .valor { font-family: 'IBM Plex Mono', monospace; font-size: 26px; font-weight: 600; color: var(--brick); line-height: 1.2; }
+
   /* ---------- Números e tabelas ---------- */
   .metricas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
   .metrica { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
@@ -286,7 +301,8 @@
   table.relatorio th { text-align: left; padding: 8px 8px; color: var(--muted); font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--line-strong); }
   table.relatorio td { padding: 11px 8px; border-bottom: 1px solid var(--line); }
   table.relatorio tbody tr:last-child td { border-bottom: none; }
-  table.relatorio td.num, table.relatorio th.num { text-align: right; font-family: 'IBM Plex Mono', monospace; }
+  table.relatorio td.num, table.relatorio th.num { text-align: right; }
+  table.relatorio td.num { font-family: 'IBM Plex Mono', monospace; }
 
   .tag-data { font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 600; color: var(--brick); background: var(--cream); padding: 3px 8px; border-radius: 6px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--bg-2); color: var(--ink-2); }
@@ -1385,11 +1401,12 @@ function renderAbaDizimo() {
         ${renderFormularioNovoDizimista(state.usuario.perfil === "secretaria")}
       </div>
     </details>
+    ${!ehAgente() && !ehGestao() ? renderCartaoResumoDia(false) : ""}
     <div class="cartao">
       <h2>${ehAgente() ? "Dízimo de hoje e meus lançamentos" : "Últimos lançamentos de dízimo"}</h2>
       <div id="dz-lista">Carregando...</div>
     </div>
-    ${ehAgente() ? renderCartaoMeuResumo() : ehGestao() ? "" : renderCartaoResumoDia(false)}
+    ${ehAgente() ? renderCartaoMeuResumo() : ""}
   `;
 }
 
@@ -1416,12 +1433,12 @@ function attachMeuResumoHandlers() {
 }
 
 /* ---------- Resumo do dia (PDF) — tesoureiro e secretaria ---------- */
-function renderCartaoResumoDia(comEscolhaDeComunidade) {
+function renderCartaoResumoDia(comEscolhaDeComunidade, aberto = true) {
   return `
-    <details class="cartao recolhivel">
-      <summary>Resumo do dia (PDF)</summary>
+    <details class="cartao recolhivel"${aberto ? " open" : ""}>
+      <summary>Resumo do dia</summary>
       <div class="recolhivel-corpo">
-      <p class="muted">PDF com tudo que entrou no dia (dízimo e ofertório)${comEscolhaDeComunidade ? ", por comunidade" : ""}, para conferir com o caixa.</p>
+      <p class="muted">Tudo que entrou no dia (dízimo por forma de pagamento e ofertório)${comEscolhaDeComunidade ? ", por comunidade" : ""}, para conferir com o caixa.</p>
       <div class="grid2">
         <div class="campo"><label>Data</label><input type="date" id="rd-data" value="${hojeISO()}" max="${hojeISO()}" /></div>
         ${
@@ -1434,7 +1451,8 @@ function renderCartaoResumoDia(comEscolhaDeComunidade) {
             : ""
         }
       </div>
-      <button class="btn full" id="btn-resumo-dia">Gerar resumo do dia (PDF)</button>
+      <div id="rd-resumo" style="margin:2px 0 14px;"></div>
+      <button class="btn outline full" id="btn-resumo-dia">Gerar resumo do dia (PDF)</button>
       </div>
     </details>`;
 }
@@ -1514,9 +1532,79 @@ function attachFechamentosHandlers() {
   });
 }
 
+/* Dinheiro / Pix / cartão com cor própria, barra de proporção e percentual.
+   v = { dinheiro, pix, cartao } em reais. Com `semZeros`, esconde as formas sem valor. */
+const FORMAS_PAGAMENTO = [
+  ["dinheiro", "Dinheiro", "var(--dark)"],
+  ["pix", "Pix", "var(--brick)"],
+  ["cartao", "Cartão", "var(--gold)"],
+];
+function htmlFormasPagamento(v, { barra = true, semZeros = false } = {}) {
+  const total = FORMAS_PAGAMENTO.reduce((t, [k]) => t + (Number(v[k]) || 0), 0);
+  const pct = (k) => (total > 0 ? Math.round(((Number(v[k]) || 0) / total) * 100) : 0);
+  const segmentos = FORMAS_PAGAMENTO.filter(([k]) => Number(v[k]) > 0)
+    .map(([k, rotulo, cor]) => `<div class="barra-segmento" style="width:${(Number(v[k]) / total) * 100}%; background:${cor};" title="${rotulo}: ${fmtMoeda(v[k])}"></div>`)
+    .join("");
+  const linhas = FORMAS_PAGAMENTO.filter(([k]) => !semZeros || Number(v[k]) > 0)
+    .map(
+      ([k, rotulo, cor]) =>
+        `<div class="forma-linha${Number(v[k]) > 0 ? "" : " zero"}"><i style="background:${cor};"></i><span>${rotulo}</span><small>${pct(k)}%</small><b>${fmtMoeda(v[k] || 0)}</b></div>`
+    )
+    .join("");
+  return `${barra && total > 0 ? `<div class="barra-trilha forma-barra">${segmentos}</div>` : ""}${linhas}`;
+}
+
+/* Números do resumo do dia na tela: o mesmo que sai no PDF. */
+function htmlResumoDia(r) {
+  const g = r.geral;
+  const n = (v) => Number(v) || 0;
+  if (!g.quantidade && !n(g.ofertorio_dinheiro)) return `<div class="vazio">Nada lançado neste dia.</div>`;
+  const dizimo = n(g.dizimo_dinheiro) + n(g.dizimo_pix) + n(g.dizimo_cartao);
+  const porComunidade =
+    r.por_comunidade.length > 1
+      ? `<table class="relatorio" style="margin-top:4px;">
+          <thead><tr><th>Comunidade</th><th class="num">Dinheiro</th><th class="num">Pix</th><th class="num">Cartão</th><th class="num">Ofertório</th><th class="num">Total</th></tr></thead>
+          <tbody>${r.por_comunidade
+            .map(
+              (c) =>
+                `<tr><td>${escapeHtml(c.nome)}</td><td class="num">${fmtMoeda(c.dizimo_dinheiro)}</td><td class="num">${fmtMoeda(c.dizimo_pix)}</td><td class="num">${fmtMoeda(c.dizimo_cartao)}</td><td class="num">${fmtMoeda(c.ofertorio_dinheiro)}</td><td class="num"><b>${fmtMoeda(c.total)}</b></td></tr>`
+            )
+            .join("")}</tbody>
+        </table>`
+      : "";
+  return `
+    <div class="total-destaque"><div class="label">Total do dia</div><div class="valor">${fmtMoeda(g.total)}</div></div>
+    <div class="forma-titulo"><span>Dízimo · ${g.quantidade} lançamento${g.quantidade === 1 ? "" : "s"}</span><b>${fmtMoeda(dizimo)}</b></div>
+    ${htmlFormasPagamento({ dinheiro: g.dizimo_dinheiro, pix: g.dizimo_pix, cartao: g.dizimo_cartao })}
+    <div class="forma-titulo" style="margin-top:12px;"><span>Ofertório (dinheiro)</span><b>${fmtMoeda(g.ofertorio_dinheiro)}</b></div>
+    ${porComunidade ? `<div style="margin-top:16px; font-size:13px; color:var(--muted);">Por comunidade</div>${porComunidade}` : ""}`;
+}
+
+let _versaoResumoDia = 0;
+async function carregarResumoDiaTela() {
+  const caixa = document.getElementById("rd-resumo");
+  if (!caixa) return;
+  const minha = ++_versaoResumoDia; // ignora resposta antiga se a pessoa trocar a data/comunidade rápido
+  const data = document.getElementById("rd-data").value || hojeISO();
+  const sel = document.getElementById("rd-comunidade");
+  let url = `/relatorios/resumo-dia/dados?data=${data}`;
+  if (sel && sel.value) url += `&comunidade_id=${sel.value}`;
+  caixa.innerHTML = `<div class="muted">Carregando...</div>`;
+  try {
+    const r = await api(url);
+    if (minha === _versaoResumoDia) caixa.innerHTML = htmlResumoDia(r);
+  } catch (err) {
+    if (minha === _versaoResumoDia) caixa.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
+  }
+}
+
 function attachResumoDiaHandlers() {
   const btn = document.getElementById("btn-resumo-dia");
   if (!btn) return;
+  carregarResumoDiaTela();
+  document.getElementById("rd-data").addEventListener("change", carregarResumoDiaTela);
+  const selResumo = document.getElementById("rd-comunidade");
+  if (selResumo) selResumo.addEventListener("change", carregarResumoDiaTela);
   btn.addEventListener("click", () => {
     const data = document.getElementById("rd-data").value || hojeISO();
     const selComunidade = document.getElementById("rd-comunidade");
@@ -1538,11 +1626,15 @@ async function carregarListaContribuicoes() {
       const hoje = lista.filter((c) => c.data_pagamento === hojeISO());
       const soma = (itens) => itens.reduce((t, c) => t + Number(c.valor), 0);
       const meus = hoje.filter((c) => c.lancado_por === state.usuario.id);
+      const daForma = (itens, forma) =>
+        soma(itens.filter((c) => (forma === "cartao" ? ["cartao", "outro"].includes(c.forma_pagamento) : c.forma_pagamento === forma)));
+      const porForma = (itens) => ({ dinheiro: daForma(itens, "dinheiro"), pix: daForma(itens, "pix"), cartao: daForma(itens, "cartao") });
       totalHoje = `
-        <div class="metrica" style="margin-bottom:12px;">
-          <div class="label">Dízimo de hoje na comunidade</div>
-          <div class="valor">${fmtMoeda(soma(hoje))}</div>
-          <div class="muted">${hoje.length} lançamento${hoje.length === 1 ? "" : "s"} · seus: ${fmtMoeda(soma(meus))} (${meus.length})</div>
+        <div style="margin-bottom:14px;">
+          <div class="total-destaque"><div class="label">Dízimo de hoje na comunidade · ${hoje.length} lançamento${hoje.length === 1 ? "" : "s"}</div><div class="valor">${fmtMoeda(soma(hoje))}</div></div>
+          ${htmlFormasPagamento(porForma(hoje))}
+          <div class="forma-titulo" style="margin-top:14px;"><span>Só os seus (${meus.length})</span><b>${fmtMoeda(soma(meus))}</b></div>
+          ${meus.length ? htmlFormasPagamento(porForma(meus), { barra: false, semZeros: true }) : ""}
         </div>`;
     }
     container.innerHTML = lista.length
