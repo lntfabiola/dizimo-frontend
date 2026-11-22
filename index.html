@@ -389,7 +389,7 @@
     .nav-principal button {
       flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 3px;
       min-height: var(--alt-nav); padding: 6px 2px; border-bottom: none; margin: 0;
-      font-size: 12px; font-weight: 500;
+      font-size: 11.5px; font-weight: 500; letter-spacing: -.1px;
     }
     .nav-principal button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .nav-principal button.ativo { color: var(--brick); font-weight: 600; box-shadow: inset 0 3px 0 var(--brick); }
@@ -464,6 +464,7 @@ const state = {
   anoRelatorio: new Date().getFullYear(),
   relatorio: null,
   abaSecretaria: "consolidado",
+  comunidadeLancamento: "", // secretaria: comunidade que recebeu o dinheiro que está lançando
   abaCadastros: "dizimistas",
   cadastroDizimistaComunidade: "",
   cadastroDizimistaBusca: "",
@@ -616,6 +617,7 @@ function logout() {
   state.dizimistaSelecionado = null; // não deixa tela de um usuário aparecer pro próximo
   state.dizimistaCompletando = null;
   state.abaSecretaria = "consolidado";
+  state.comunidadeLancamento = "";
   state.abaTesoureiro = "dizimo";
   state.abaCadastros = "dizimistas";
   localStorage.removeItem("dizimo_token");
@@ -977,13 +979,14 @@ function gruposDeNavegacao() {
       ],
     };
   }
-  const grupos = [
-    {
+  const grupos = [];
+  // a secretaria também lança dízimo e ofertório (o pároco só consulta)
+  if (perfil === "secretaria") grupos.push({ icone: "lancar", rotulo: "Lançar", abas: [["dizimo", "Dízimo"], ["ofertorio", "Ofertório"]] });
+  grupos.push({
       icone: "relatorios",
       rotulo: "Relatórios",
       abas: [["consolidado", "Consolidado"], ["balanco", "Balanço"], ["estatisticas", "Estatísticas"], ["lancamentos", "Lançamentos"]],
-    },
-  ];
+  });
   // o pároco só consulta: sem a tela de cadastros (editar, excluir, usuários, importação)
   if (perfil !== "paroco") grupos.push({ icone: "cadastros", rotulo: "Cadastros", abas: [["cadastros", "Cadastros"]] });
   grupos.push({ icone: "aniversarios", rotulo: "Aniversários", abas: [["aniversarios", "Aniversários"]] });
@@ -1027,12 +1030,9 @@ function irParaAba(id) {
   state[chave] = id;
   const grupo = grupos.find((g) => g.abas.some(([aba]) => aba === id));
   if (grupo) ultimaAbaDoGrupo[grupo.rotulo] = id;
-  if (!gestao) {
-    state.dizimistaSelecionado = null;
-    state.dizimistaCompletando = null;
-  }
-  document.getElementById("conteudo").innerHTML = gestao ? renderGestao() : renderTesoureiro();
-  (gestao ? attachGestaoHandlers : attachTesoureiroHandlers)();
+  state.dizimistaSelecionado = null;
+  state.dizimistaCompletando = null;
+  recarregarConteudo();
   document.getElementById("nav-host").innerHTML = renderNavegacao();
   attachNavegacao();
   window.scrollTo({ top: 0 });
@@ -1127,7 +1127,46 @@ function ehAgente() {
 /* Comunidade em que o dinheiro é recebido: a do próprio tesoureiro/agente. Mesmo quando vem
    um dizimista de outra comunidade, o dízimo é lançado aqui (o servidor também confere). */
 function comunidadeDeLancamento() {
+  if (state.usuario.perfil === "secretaria") {
+    const sel = document.getElementById("lanc-comunidade");
+    return Number(sel ? sel.value : state.comunidadeLancamento) || null;
+  }
   return state.usuario.comunidade_id || null;
+}
+
+function ehGestao() {
+  return ["secretaria", "paroco"].includes(state.usuario.perfil);
+}
+
+/* Redesenha a tela atual (tesoureiro/agente ou secretaria) depois de uma ação. */
+function recarregarConteudo() {
+  document.getElementById("conteudo").innerHTML = ehGestao() ? renderGestao() : renderTesoureiro();
+  (ehGestao() ? attachGestaoHandlers : attachTesoureiroHandlers)();
+}
+
+/* Secretaria não tem comunidade própria: escolhe em qual delas o dinheiro foi recebido. */
+function renderCampoComunidadeLancamento() {
+  if (state.usuario.perfil !== "secretaria") return "";
+  return `
+    <div class="campo">
+      <label>Comunidade que recebeu o dinheiro *</label>
+      <select id="lanc-comunidade" required>
+        <option value="">Escolha a comunidade…</option>
+        ${state.comunidades
+          .map((c) => `<option value="${c.id}" ${String(c.id) === String(state.comunidadeLancamento) ? "selected" : ""}>${escapeHtml(c.nome)}</option>`)
+          .join("")}
+      </select>
+    </div>`;
+}
+
+function attachCampoComunidadeLancamento() {
+  const sel = document.getElementById("lanc-comunidade");
+  if (sel) sel.addEventListener("change", () => (state.comunidadeLancamento = sel.value));
+}
+
+function restaurarCampoComunidadeLancamento() {
+  const sel = document.getElementById("lanc-comunidade");
+  if (sel) sel.value = state.comunidadeLancamento; // o reset() do formulário limparia a escolha
 }
 
 /* Trocar a própria senha (pede a senha atual). Vale pra todos os perfis, inclusive o pároco. */
@@ -1343,14 +1382,14 @@ function renderAbaDizimo() {
     <details class="cartao recolhivel">
       <summary>Cadastrar novo dizimista</summary>
       <div class="recolhivel-corpo">
-        ${renderFormularioNovoDizimista()}
+        ${renderFormularioNovoDizimista(state.usuario.perfil === "secretaria")}
       </div>
     </details>
     <div class="cartao">
       <h2>${ehAgente() ? "Meus últimos lançamentos de dízimo" : "Últimos lançamentos de dízimo"}</h2>
       <div id="dz-lista">Carregando...</div>
     </div>
-    ${ehAgente() ? renderCartaoMeuResumo() : renderCartaoResumoDia(false)}
+    ${ehAgente() ? renderCartaoMeuResumo() : ehGestao() ? "" : renderCartaoResumoDia(false)}
   `;
 }
 
@@ -1496,7 +1535,7 @@ async function carregarListaContribuicoes() {
     container.innerHTML = lista.length
       ? lista
           .slice(0, 15)
-          .map((c) => renderLinhaContribuicao(c, false))
+          .map((c) => renderLinhaContribuicao(c, ehGestao()))
           .join("")
       : `<div class="vazio">Nenhum lançamento ainda.</div>`;
   } catch (err) {
@@ -1829,8 +1868,7 @@ function attachAbaDizimoHandlers() {
         btn.addEventListener("click", () => {
           const dizimista = state.resultadosBusca.find((d) => d.id === Number(btn.dataset.id));
           state.dizimistaSelecionado = dizimista;
-          document.getElementById("conteudo").innerHTML = renderTesoureiro();
-          attachTesoureiroHandlers();
+          recarregarConteudo();
         });
       });
       container.querySelectorAll("button[data-completar-id]").forEach((btn) => {
@@ -1855,13 +1893,11 @@ function attachAbaDizimoHandlers() {
 
   document.getElementById("btn-avulso").addEventListener("click", () => {
     state.dizimistaSelecionado = "avulso";
-    document.getElementById("conteudo").innerHTML = renderTesoureiro();
-    attachTesoureiroHandlers();
+    recarregarConteudo();
   });
 
-  attachFormularioNovoDizimistaHandlers(state.usuario.comunidade_id, () => {
-    document.getElementById("conteudo").innerHTML = renderTesoureiro();
-    attachTesoureiroHandlers();
+  attachFormularioNovoDizimistaHandlers(state.usuario.comunidade_id || null, () => {
+    recarregarConteudo();
   });
 }
 
@@ -1870,6 +1906,7 @@ function attachAbaDizimoHandlers() {
 /* Quem pode abrir a tela de completar cadastro: agente e tesoureiro, só da própria
    comunidade (o servidor também confere). */
 function podeCompletarCadastro(d) {
+  if (state.usuario.perfil === "secretaria") return true;
   return ["tesoureiro", "agente"].includes(state.usuario.perfil) && d.comunidade_id === state.usuario.comunidade_id;
 }
 
@@ -1902,8 +1939,7 @@ function renderAvisoCadastroIncompleto(dizimista) {
 function abrirCompletarCadastro(dizimista, voltarPara) {
   state.dizimistaCompletando = dizimista;
   state.completandoVoltarPara = voltarPara; // "busca" ou "lancar"
-  document.getElementById("conteudo").innerHTML = renderTesoureiro();
-  attachTesoureiroHandlers();
+  recarregarConteudo();
 }
 
 function renderFormularioCompletarCadastro(d) {
@@ -1961,8 +1997,7 @@ function attachFormularioCompletarCadastroHandlers() {
     const voltarPara = state.completandoVoltarPara;
     state.dizimistaCompletando = null;
     if (voltarPara === "lancar" && dizimistaAtualizado) state.dizimistaSelecionado = dizimistaAtualizado;
-    document.getElementById("conteudo").innerHTML = renderTesoureiro();
-    attachTesoureiroHandlers();
+    recarregarConteudo();
   };
   document.getElementById("ag-voltar").addEventListener("click", () => sair(null));
 
@@ -2031,6 +2066,7 @@ function renderFormularioContribuicao(dizimista, avulso) {
       }
       ${!avulso ? renderAvisoCadastroIncompleto(dizimista) : ""}
       <form id="form-contribuicao">
+        ${renderCampoComunidadeLancamento()}
         ${avulso ? `<div class="campo"><label>Nome do doador *</label><input type="text" id="ct-nome-avulso" required /></div>` : ""}
         <div class="grid2">
           <div class="campo"><label>Valor (R$) *</label><input type="number" step="0.01" min="0.01" id="ct-valor" required /></div>
@@ -2051,13 +2087,13 @@ function renderFormularioContribuicao(dizimista, avulso) {
 }
 
 function attachFormularioContribuicaoHandlers() {
+  attachCampoComunidadeLancamento();
   const btnCompletar = document.getElementById("btn-completar-cadastro");
   if (btnCompletar) btnCompletar.addEventListener("click", () => abrirCompletarCadastro(state.dizimistaSelecionado, "lancar"));
 
   document.getElementById("btn-voltar").addEventListener("click", () => {
     state.dizimistaSelecionado = null;
-    document.getElementById("conteudo").innerHTML = renderTesoureiro();
-    attachTesoureiroHandlers();
+    recarregarConteudo();
   });
 
   let formaSelecionada = "dinheiro";
@@ -2077,7 +2113,7 @@ function attachFormularioContribuicaoHandlers() {
     const avulso = state.dizimistaSelecionado === "avulso";
     const comunidadeId = comunidadeDeLancamento();
     if (!comunidadeId) {
-      erroDiv.innerHTML = `<div class="erro">Escolha primeiro a comunidade onde você está lançando (volte à busca).</div>`;
+      erroDiv.innerHTML = `<div class="erro">${state.usuario.perfil === "secretaria" ? "Escolha a comunidade que recebeu o dinheiro." : "Escolha primeiro a comunidade onde você está lançando (volte à busca)."}</div>`;
       return;
     }
     const corpo = {
@@ -2107,6 +2143,7 @@ function attachFormularioContribuicaoHandlers() {
       await lancarDizimoConfirmandoSituacao(corpo);
       mostrarAviso(`Dízimo de ${fmtMoeda(corpo.valor)} lançado.`);
       document.getElementById("form-contribuicao").reset();
+      restaurarCampoComunidadeLancamento();
     } catch (err) {
       erroDiv.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
     } finally {
@@ -2123,6 +2160,7 @@ function renderAbaOfertorio() {
       <h2>Oferta de ofertório</h2>
       <p class="muted">Coleta da missa — um lançamento por celebração.</p>
       <form id="form-ofertorio">
+        ${renderCampoComunidadeLancamento()}
         <div class="campo"><label>Data da missa *</label><input type="date" id="of-data" value="${hojeISO()}" ${atributosDataLancamento()} required /></div>
         <div class="campo" style="max-width:260px;"><label>Valor do ofertório (R$) *</label><input type="number" step="0.01" min="0.01" id="of-dinheiro" required /></div>
         <div id="of-erro"></div>
@@ -2148,7 +2186,7 @@ async function carregarListaOfertorio() {
           .map(
             (o) => `
         <div class="linha-lista">
-          <span>${o.data_missa.split("-").reverse().join("/")}${o.lancado_por_nome ? ` <span class="muted">· lançado por ${escapeHtml(o.lancado_por_nome)}</span>` : ""}</span>
+          <span>${o.data_missa.split("-").reverse().join("/")}${ehGestao() ? ` <span class="muted">· ${escapeHtml(nomeComunidade(o.comunidade_id))}</span>` : ""}${o.lancado_por_nome ? ` <span class="muted">· lançado por ${escapeHtml(o.lancado_por_nome)}</span>` : ""}</span>
           <span class="mono">${fmtMoeda(o.valor_dinheiro)} ${botaoEstornarOfertorio(o.id)}</span>
         </div>`
           )
@@ -2160,6 +2198,7 @@ async function carregarListaOfertorio() {
 }
 
 function attachAbaOfertorioHandlers() {
+  attachCampoComunidadeLancamento();
   carregarListaOfertorio();
   document.getElementById("form-ofertorio").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2167,8 +2206,13 @@ function attachAbaOfertorioHandlers() {
     const sucessoDiv = document.getElementById("of-sucesso");
     erroDiv.innerHTML = "";
     sucessoDiv.innerHTML = "";
+    const comunidadeOfertorio = comunidadeDeLancamento();
+    if (!comunidadeOfertorio) {
+      erroDiv.innerHTML = `<div class="erro">Escolha a comunidade que recebeu o ofertório.</div>`;
+      return;
+    }
     const corpo = {
-      comunidade_id: state.usuario.comunidade_id,
+      comunidade_id: comunidadeOfertorio,
       data_missa: document.getElementById("of-data").value,
       valor_dinheiro: parseFloat(document.getElementById("of-dinheiro").value || "0"),
     };
@@ -2185,6 +2229,7 @@ function attachAbaOfertorioHandlers() {
       await api("/ofertorio", { method: "POST", body: corpo });
       mostrarAviso("Ofertório lançado.");
       document.getElementById("form-ofertorio").reset();
+      restaurarCampoComunidadeLancamento();
       document.getElementById("of-data").value = hojeISO();
       carregarListaOfertorio();
     } catch (err) {
@@ -2322,7 +2367,9 @@ function attachAbaAniversariosHandlers(comTodasComunidades) {
    ========================================================= */
 function renderGestao() {
   // o pároco só consulta: nunca cai na tela de Cadastros, nem por estado guardado
-  if (state.usuario.perfil === "paroco" && state.abaSecretaria === "cadastros") state.abaSecretaria = "consolidado";
+  if (state.usuario.perfil === "paroco" && ["cadastros", "dizimo", "ofertorio"].includes(state.abaSecretaria)) state.abaSecretaria = "consolidado";
+  if (state.abaSecretaria === "dizimo") return renderAbaDizimo();
+  if (state.abaSecretaria === "ofertorio") return renderAbaOfertorio();
   if (state.abaSecretaria === "consolidado") return renderConsolidado();
   if (state.abaSecretaria === "balanco") return renderBalanco();
   if (state.abaSecretaria === "estatisticas") return renderEstatisticas();
@@ -2334,6 +2381,8 @@ function renderGestao() {
 }
 
 function attachGestaoHandlers() {
+  if (state.abaSecretaria === "dizimo") attachAbaDizimoHandlers();
+  if (state.abaSecretaria === "ofertorio") attachAbaOfertorioHandlers();
   if (state.abaSecretaria === "consolidado") attachConsolidadoHandlers();
   if (state.abaSecretaria === "balanco") attachBalancoHandlers();
   if (state.abaSecretaria === "estatisticas") attachEstatisticasHandlers();
