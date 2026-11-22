@@ -1003,7 +1003,7 @@ function gruposDeNavegacao() {
     return {
       chave: "abaTesoureiro",
       grupos: [
-        { icone: "lancar", rotulo: "Dízimo", abas: [["dizimo", "Dízimo"]] },
+        { icone: "lancar", rotulo: "Lançar", abas: [["dizimo", "Dízimo"], ["ofertorio", "Ofertório"]] },
         { icone: "aniversarios", rotulo: "Aniversários", abas: [["aniversarios", "Aniversários"]] },
       ],
     };
@@ -1720,8 +1720,9 @@ async function estornarLancamento(id, btn) {
   }
 }
 
-function botaoEstornarOfertorio(id) {
+function botaoEstornarOfertorio(id, lancadoPor) {
   if (state.usuario.perfil === "paroco") return ""; // o pároco só consulta
+  if (ehAgente() && lancadoPor !== state.usuario.id) return ""; // agente só estorna o que ele mesmo lançou
   return `<button type="button" class="link-sel" data-estornar-oferta-id="${id}" style="color:var(--brick); margin-left:8px;">estornar</button>`;
 }
 
@@ -2314,14 +2315,26 @@ async function carregarListaOfertorio() {
   if (!container) return;
   try {
     const lista = await api("/ofertorio");
+    // agente: quanto a comunidade recebeu de ofertório hoje (de todos que lançaram)
+    let totalHoje = "";
+    if (ehAgente()) {
+      const hoje = lista.filter((o) => o.data_missa === hojeISO());
+      const soma = hoje.reduce((t, o) => t + Number(o.valor_dinheiro), 0);
+      totalHoje = `
+        <div class="total-destaque" style="margin-bottom:12px;">
+          <div class="label">Ofertório de hoje na comunidade · ${hoje.length} lançamento${hoje.length === 1 ? "" : "s"}</div>
+          <div class="valor">${fmtMoeda(soma)}</div>
+        </div>`;
+    }
     container.innerHTML = lista.length
-      ? lista
-          .slice(0, 10)
+      ? totalHoje +
+        lista
+          .slice(0, ehAgente() ? 30 : 10)
           .map(
             (o) => `
         <div class="linha-lista">
           <span>${o.data_missa.split("-").reverse().join("/")}${ehGestao() ? ` <span class="muted">· ${escapeHtml(nomeComunidade(o.comunidade_id))}</span>` : ""}${o.lancado_por_nome ? ` <span class="muted">· lançado por ${escapeHtml(o.lancado_por_nome)}</span>` : ""}</span>
-          <span class="mono">${fmtMoeda(o.valor_dinheiro)} ${botaoEstornarOfertorio(o.id)}</span>
+          <span class="mono">${fmtMoeda(o.valor_dinheiro)} ${botaoEstornarOfertorio(o.id, o.lancado_por)}</span>
         </div>`
           )
           .join("")
@@ -2630,7 +2643,7 @@ async function carregarOfertoriosLancados() {
             (o) => `
         <div class="linha-lista">
           <span>${fmtDataBR(o.data_missa)}${!comunidadeId ? ` <span class="muted">· ${escapeHtml(nomeComunidade(o.comunidade_id))}</span>` : ""}${o.lancado_por_nome ? ` <span class="muted">· lançado por ${escapeHtml(o.lancado_por_nome)}</span>` : ""}</span>
-          <span class="mono">${fmtMoeda(o.valor_dinheiro)} ${botaoEstornarOfertorio(o.id)}</span>
+          <span class="mono">${fmtMoeda(o.valor_dinheiro)} ${botaoEstornarOfertorio(o.id, o.lancado_por)}</span>
         </div>`
           )
           .join("")
