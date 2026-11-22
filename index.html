@@ -1386,7 +1386,7 @@ function renderAbaDizimo() {
       </div>
     </details>
     <div class="cartao">
-      <h2>${ehAgente() ? "Meus últimos lançamentos de dízimo" : "Últimos lançamentos de dízimo"}</h2>
+      <h2>${ehAgente() ? "Dízimo de hoje e meus lançamentos" : "Últimos lançamentos de dízimo"}</h2>
       <div id="dz-lista">Carregando...</div>
     </div>
     ${ehAgente() ? renderCartaoMeuResumo() : ehGestao() ? "" : renderCartaoResumoDia(false)}
@@ -1532,9 +1532,23 @@ async function carregarListaContribuicoes() {
   if (!container) return;
   try {
     const lista = await api("/contribuicoes");
+    // agente: mostra quanto a comunidade recebeu hoje (de todos que lançaram), além dos lançamentos dele
+    let totalHoje = "";
+    if (ehAgente()) {
+      const hoje = lista.filter((c) => c.data_pagamento === hojeISO());
+      const soma = (itens) => itens.reduce((t, c) => t + Number(c.valor), 0);
+      const meus = hoje.filter((c) => c.lancado_por === state.usuario.id);
+      totalHoje = `
+        <div class="metrica" style="margin-bottom:12px;">
+          <div class="label">Dízimo de hoje na comunidade</div>
+          <div class="valor">${fmtMoeda(soma(hoje))}</div>
+          <div class="muted">${hoje.length} lançamento${hoje.length === 1 ? "" : "s"} · seus: ${fmtMoeda(soma(meus))} (${meus.length})</div>
+        </div>`;
+    }
     container.innerHTML = lista.length
-      ? lista
-          .slice(0, 15)
+      ? totalHoje +
+        lista
+          .slice(0, ehAgente() ? 40 : 15)
           .map((c) => renderLinhaContribuicao(c, ehGestao()))
           .join("")
       : `<div class="vazio">Nenhum lançamento ainda.</div>`;
