@@ -481,6 +481,7 @@ const state = {
   relatorio: null,
   abaSecretaria: "consolidado",
   comunidadeLancamento: "", // secretaria: comunidade que recebeu o dinheiro que está lançando
+  periodoResumo: "dia", // resumo na tela: "dia" ou "semana"
   abaCadastros: "dizimistas",
   cadastroDizimistaComunidade: "",
   cadastroDizimistaBusca: "",
@@ -1464,11 +1465,15 @@ function attachMeuResumoHandlers() {
 function renderCartaoResumoDia(comEscolhaDeComunidade, aberto = true) {
   return `
     <details class="cartao recolhivel"${aberto ? " open" : ""}>
-      <summary>Resumo do dia</summary>
+      <summary>Resumo do dia e da semana</summary>
       <div class="recolhivel-corpo">
-      <p class="muted">Tudo que entrou no dia (dízimo por forma de pagamento e ofertório)${comEscolhaDeComunidade ? ", por comunidade" : ""}, para conferir com o caixa.</p>
+      <p class="muted">Tudo que entrou (dízimo por forma de pagamento e ofertório)${comEscolhaDeComunidade ? ", por comunidade" : ""}, para conferir com o caixa.</p>
+      <div class="pill-toggle" id="rd-periodo-toggle" role="group" aria-label="Período do resumo">
+        <button type="button" data-periodo="dia" class="${state.periodoResumo === "dia" ? "ativo" : ""}">Dia</button>
+        <button type="button" data-periodo="semana" class="${state.periodoResumo === "semana" ? "ativo" : ""}">Semana</button>
+      </div>
       <div class="grid2">
-        <div class="campo"><label>Data</label><input type="date" id="rd-data" value="${hojeISO()}" max="${hojeISO()}" /></div>
+        <div class="campo"><label id="rd-rotulo-data">${state.periodoResumo === "semana" ? "Semana que contém o dia" : "Data"}</label><input type="date" id="rd-data" value="${hojeISO()}" max="${hojeISO()}" /></div>
         ${
           comEscolhaDeComunidade
             ? `<div class="campo"><label>Comunidade</label>
@@ -1480,7 +1485,7 @@ function renderCartaoResumoDia(comEscolhaDeComunidade, aberto = true) {
         }
       </div>
       <div id="rd-resumo" style="margin:2px 0 14px;"></div>
-      <button class="btn outline full" id="btn-resumo-dia">Gerar resumo do dia (PDF)</button>
+      <button class="btn outline full" id="btn-resumo-dia">${state.periodoResumo === "semana" ? "Gerar resumo da semana (PDF)" : "Gerar resumo do dia (PDF)"}</button>
       </div>
     </details>`;
 }
@@ -1586,7 +1591,11 @@ function htmlFormasPagamento(v, { barra = true, semZeros = false } = {}) {
 function htmlResumoDia(r) {
   const g = r.geral;
   const n = (v) => Number(v) || 0;
-  if (!g.quantidade && !n(g.ofertorio_dinheiro)) return `<div class="vazio">Nada lançado neste dia.</div>`;
+  const semana = r.periodo === "semana";
+  const cab = semana
+    ? `<div class="muted" style="margin-bottom:8px;">Semana de ${fmtDataBR(r.inicio)} a ${fmtDataBR(r.fim)} (segunda a domingo)</div>`
+    : "";
+  if (!g.quantidade && !n(g.ofertorio_dinheiro)) return `${cab}<div class="vazio">Nada lançado ${semana ? "nesta semana" : "neste dia"}.</div>`;
   const dizimo = n(g.dizimo_dinheiro) + n(g.dizimo_pix) + n(g.dizimo_cartao);
   const porComunidade =
     r.por_comunidade.length > 1
@@ -1601,7 +1610,8 @@ function htmlResumoDia(r) {
         </table>`
       : "";
   return `
-    <div class="total-destaque"><div class="label">Total do dia</div><div class="valor">${fmtMoeda(g.total)}</div></div>
+    ${cab}
+    <div class="total-destaque"><div class="label">${semana ? "Total da semana" : "Total do dia"}</div><div class="valor">${fmtMoeda(g.total)}</div></div>
     <div class="forma-titulo"><span>Dízimo · ${g.quantidade} lançamento${g.quantidade === 1 ? "" : "s"}</span><b>${fmtMoeda(dizimo)}</b></div>
     ${htmlFormasPagamento({ dinheiro: g.dizimo_dinheiro, pix: g.dizimo_pix, cartao: g.dizimo_cartao })}
     <div class="forma-titulo" style="margin-top:12px;"><span>Ofertório (dinheiro)</span><b>${fmtMoeda(g.ofertorio_dinheiro)}</b></div>
@@ -1615,7 +1625,7 @@ async function carregarResumoDiaTela() {
   const minha = ++_versaoResumoDia; // ignora resposta antiga se a pessoa trocar a data/comunidade rápido
   const data = document.getElementById("rd-data").value || hojeISO();
   const sel = document.getElementById("rd-comunidade");
-  let url = `/relatorios/resumo-dia/dados?data=${data}`;
+  let url = `/relatorios/resumo-dia/dados?data=${data}&periodo=${state.periodoResumo}`;
   if (sel && sel.value) url += `&comunidade_id=${sel.value}`;
   caixa.innerHTML = `<div class="muted">Carregando...</div>`;
   try {
@@ -1633,13 +1643,25 @@ function attachResumoDiaHandlers() {
   document.getElementById("rd-data").addEventListener("change", carregarResumoDiaTela);
   const selResumo = document.getElementById("rd-comunidade");
   if (selResumo) selResumo.addEventListener("change", carregarResumoDiaTela);
+  document.querySelectorAll("#rd-periodo-toggle button").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.periodoResumo = b.dataset.periodo;
+      document.querySelectorAll("#rd-periodo-toggle button").forEach((x) => x.classList.toggle("ativo", x === b));
+      const semana = state.periodoResumo === "semana";
+      document.getElementById("rd-rotulo-data").textContent = semana ? "Semana que contém o dia" : "Data";
+      btn.textContent = semana ? "Gerar resumo da semana (PDF)" : "Gerar resumo do dia (PDF)";
+      carregarResumoDiaTela();
+    });
+  });
   btn.addEventListener("click", () => {
     const data = document.getElementById("rd-data").value || hojeISO();
     const selComunidade = document.getElementById("rd-comunidade");
     const comunidadeId = selComunidade ? selComunidade.value : "";
-    let url = `${API_BASE}/relatorios/resumo-dia?data=${data}`;
+    const semana = state.periodoResumo === "semana";
+    // a semana usa o fechamento semanal (dia a dia + lista dos lançamentos), o mesmo estilo do resumo do dia
+    let url = `${API_BASE}/relatorios/${semana ? "fechamento-semanal/pdf" : "resumo-dia"}?data=${data}`;
     if (comunidadeId) url += `&comunidade_id=${comunidadeId}`;
-    baixarArquivoProtegido(btn, url, `resumo-dia-${data}.pdf`, "Gerando PDF...");
+    baixarArquivoProtegido(btn, url, semana ? `resumo-semana-${data}.pdf` : `resumo-dia-${data}.pdf`, "Gerando PDF...");
   });
 }
 
