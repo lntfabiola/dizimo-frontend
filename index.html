@@ -801,15 +801,42 @@ async function abrirPerfilDizimista(id) {
 /* =========================================================
    INICIALIZAÇÃO
    ========================================================= */
+/* Tela de espera: o servidor gratuito "dorme" quando fica parado e leva até ~1 minuto para acordar
+   na primeira visita. Em vez de uma página em branco, a pessoa vê o que está acontecendo. */
+function renderCarregando() {
+  return `
+    <div class="login-wrap">
+      <div class="login-card" style="text-align:center;">
+        <img src="${LOGO_LOGIN}" alt="Paróquia São Miguel Arcanjo" style="display:block; width:72px; height:auto; margin:0 auto 12px;" />
+        <h1 class="serif">Paróquia São Miguel Arcanjo</h1>
+        <p class="sub">Abrindo o sistema…</p>
+        <div class="skeleton" style="height:6px; margin:6px 0 14px;"></div>
+        <p class="muted" id="msg-demora" style="min-height:40px;" aria-live="polite"></p>
+      </div>
+    </div>`;
+}
+
 async function init() {
+  // acorda o servidor já na abertura da página (enquanto a pessoa ainda está digitando o login)
+  fetch(API_BASE + "/", { mode: "no-cors", cache: "no-store" }).catch(() => {});
   if (state.token) {
+    document.getElementById("app").innerHTML = renderCarregando();
+    const aviso = setTimeout(() => {
+      const el = document.getElementById("msg-demora");
+      if (el) el.textContent = "O servidor estava descansando e está acordando. Na primeira vez do dia pode levar até 1 minuto.";
+    }, 4000);
     try {
-      state.usuario = await api("/auth/eu");
-      state.comunidades = await api("/comunidades");
+      // as duas consultas em paralelo (antes uma esperava a outra)
+      [state.usuario, state.comunidades] = await Promise.all([api("/auth/eu"), api("/comunidades")]);
     } catch (e) {
-      state.token = null;
+      // só descarta o login guardado se ele realmente venceu; falha de rede não deve deslogar ninguém
+      if (e && e.status === 401) {
+        state.token = null;
+        localStorage.removeItem("dizimo_token");
+      }
       state.usuario = null;
     }
+    clearTimeout(aviso);
   }
   render();
 }
