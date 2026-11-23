@@ -475,6 +475,7 @@ const state = {
   dizimistaCompletando: null, // agente: dizimista cujo cadastro está sendo completado
   completandoVoltarPara: "busca",
   buscaDizimista: "",
+  buscaComunidade: null, // null = padrão (comunidade de origem de quem está logado)
   resultadosBusca: [],
   mesRelatorio: new Date().getMonth() + 1,
   anoRelatorio: new Date().getFullYear(),
@@ -636,6 +637,8 @@ function logout() {
   state.dizimistaCompletando = null;
   state.abaSecretaria = "consolidado";
   state.comunidadeLancamento = "";
+  state.buscaComunidade = null; // o próximo login volta ao padrão da sua comunidade
+  state.buscaDizimista = "";
   state.abaTesoureiro = "dizimo";
   state.abaCadastros = "dizimistas";
   localStorage.removeItem("dizimo_token");
@@ -1405,6 +1408,29 @@ function attachTesoureiroHandlers() {
   }
 }
 
+/* Em qual comunidade a busca de dizimista procura. Começa na comunidade de origem de quem está
+   logado (agente/tesoureiro); a secretaria começa em "todas". Dá pra trocar quando a pessoa vem de outra. */
+function comunidadeDaBusca() {
+  if (state.buscaComunidade !== null) return state.buscaComunidade;
+  return ehGestao() ? "" : String(state.usuario.comunidade_id || "");
+}
+
+function renderSeletorComunidadeDaBusca() {
+  const atual = comunidadeDaBusca();
+  const propria = ehGestao() ? null : state.usuario.comunidade_id;
+  const outras = state.comunidades.filter((c) => c.id !== propria);
+  const opcao = (valor, rotulo) => `<option value="${valor}" ${String(valor) === atual ? "selected" : ""}>${escapeHtml(rotulo)}</option>`;
+  return `
+    <div class="campo">
+      <label for="busca-comunidade">Procurar em</label>
+      <select id="busca-comunidade">
+        ${propria ? opcao(propria, `${nomeComunidade(propria)} (minha)`) : ""}
+        ${opcao("", "Todas as comunidades")}
+        ${outras.map((c) => opcao(c.id, c.nome)).join("")}
+      </select>
+    </div>`;
+}
+
 /* ---------- Aba Dízimo ---------- */
 function renderAbaDizimo() {
   if (state.dizimistaCompletando) return renderFormularioCompletarCadastro(state.dizimistaCompletando);
@@ -1421,6 +1447,7 @@ function renderAbaDizimo() {
       <div class="campo">
         <input type="text" id="busca-dizimista" placeholder="Nome ou código..." value="${escapeHtml(state.buscaDizimista)}" />
       </div>
+      ${renderSeletorComunidadeDaBusca()}
       <div id="resultados-busca"></div>
       <button class="link-sel" id="btn-avulso" style="margin-top:8px;">+ lançar como avulso</button>
     </div>
@@ -1994,8 +2021,9 @@ function attachAbaDizimoHandlers() {
       return;
     }
     try {
+      const filtroComunidade = comunidadeDaBusca();
       const { itens: resultados, total } = await apiComTotal(
-        "/dizimistas?limite=50&busca=" + encodeURIComponent(termo)
+        "/dizimistas?limite=50&busca=" + encodeURIComponent(termo) + (filtroComunidade ? "&comunidade_id=" + filtroComunidade : "")
       );
       state.resultadosBusca = resultados;
       const aviso =
@@ -2020,7 +2048,16 @@ function attachAbaDizimoHandlers() {
           </div>`
             )
             .join("")
-        : `<div class="vazio">Nenhum dizimista encontrado.</div>`;
+        : `<div class="vazio">Nenhum dizimista encontrado${filtroComunidade ? ` em ${escapeHtml(nomeComunidade(Number(filtroComunidade)))}` : ""}.${
+            filtroComunidade ? `<br><button type="button" class="link-sel" id="btn-buscar-em-todas" style="margin-top:8px;">Procurar em todas as comunidades</button>` : ""
+          }</div>`;
+      const btnTodas = document.getElementById("btn-buscar-em-todas");
+      if (btnTodas)
+        btnTodas.addEventListener("click", () => {
+          state.buscaComunidade = "";
+          document.getElementById("busca-comunidade").value = "";
+          renderizarResultados();
+        });
       container.querySelectorAll("button.link-sel[data-id]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const dizimista = state.resultadosBusca.find((d) => d.id === Number(btn.dataset.id));
@@ -2041,6 +2078,10 @@ function attachAbaDizimoHandlers() {
   inputBusca.addEventListener("input", () => {
     clearTimeout(timeoutBusca);
     timeoutBusca = setTimeout(renderizarResultados, 250);
+  });
+  document.getElementById("busca-comunidade").addEventListener("change", (e) => {
+    state.buscaComunidade = e.target.value;
+    renderizarResultados();
   });
   if (state.buscaDizimista) renderizarResultados();
 
