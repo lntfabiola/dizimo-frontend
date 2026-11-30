@@ -262,6 +262,11 @@
     background: var(--bg-2); padding: 1px 6px; border-radius: 5px; margin-right: 2px;
   }
   .lista-contagem { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  /* resultado da busca no celular: se não couber, os botões descem em vez de espremer o nome */
+  .linha-busca { flex-wrap: wrap; }
+  .linha-busca > span:first-child { flex: 1 1 220px; min-width: 0; }
+  .linha-busca .codigo { white-space: nowrap; }
+
   .vazio { text-align: center; color: var(--muted); font-size: 14px; padding: 24px 12px; }
 
   .pill-toggle { display: flex; gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--bg-2); border-radius: 10px; }
@@ -270,6 +275,14 @@
     color: var(--ink-2); font-weight: 600; font-size: 14px; cursor: pointer;
   }
   .pill-toggle button.ativo { background: var(--brick); color: var(--white); }
+
+  /* meses de referência: toque para marcar (pode mais de um) */
+  .meses-grade { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .meses-grade button {
+    min-height: 40px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface);
+    color: var(--ink-2); font-weight: 600; font-size: 14px; cursor: pointer;
+  }
+  .meses-grade button.ativo { background: var(--brick); border-color: var(--brick); color: var(--white); }
 
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .grid2 > * { min-width: 0; }
@@ -652,8 +665,11 @@ function fmtMoeda(v) {
   const n = typeof v === "string" ? parseFloat(v) : v;
   return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
+/* Data de hoje no relógio do aparelho. toISOString() sozinho usa o horário de Londres e, a
+   partir das 21h no Brasil, já devolveria o dia seguinte. */
 function hojeISO() {
-  return new Date().toISOString().slice(0, 10);
+  const agora = new Date();
+  return new Date(agora.getTime() - agora.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 function escapeHtml(s) {
   if (s === null || s === undefined) return "";
@@ -1080,6 +1096,7 @@ function irParaAba(id) {
   if (grupo) ultimaAbaDoGrupo[grupo.rotulo] = id;
   state.dizimistaSelecionado = null;
   state.dizimistaCompletando = null;
+  esquecerTelaDoDizimista();
   recarregarConteudo();
   document.getElementById("nav-host").innerHTML = renderNavegacao();
   attachNavegacao();
@@ -1191,6 +1208,23 @@ function recarregarConteudo() {
   document.getElementById("conteudo").innerHTML = ehGestao() ? renderGestao() : renderTesoureiro();
   (ehGestao() ? attachGestaoHandlers : attachTesoureiroHandlers)();
 }
+
+/* Abrir o lançamento (ou o cadastro) de uma pessoa entra no histórico do navegador, para o
+   botão "voltar" do celular levar de volta à busca em vez de sair do programa. */
+function marcarTelaDoDizimista() {
+  if (!(history.state && history.state.dizimista)) history.pushState({ dizimista: true }, "");
+}
+function esquecerTelaDoDizimista() {
+  if (history.state && history.state.dizimista) history.back();
+}
+window.addEventListener("popstate", () => {
+  if (!state.token || !state.usuario) return;
+  if (!state.dizimistaSelecionado && !state.dizimistaCompletando) return;
+  state.dizimistaSelecionado = null;
+  state.dizimistaCompletando = null;
+  recarregarConteudo();
+  window.scrollTo({ top: 0 });
+});
 
 /* Secretaria não tem comunidade própria: escolhe em qual delas o dinheiro foi recebido. */
 function renderCampoComunidadeLancamento() {
@@ -2030,17 +2064,25 @@ function attachAbaDizimoHandlers() {
         total > resultados.length
           ? `<div class="lista-contagem">Mostrando ${resultados.length} de ${total} — refine a busca para ver os demais.</div>`
           : "";
+      // só nomes parecidos: avisa, e continua oferecendo procurar nas outras comunidades
+      const soParecidos = resultados.length > 0 && resultados.every((d) => d.aproximado);
+      const avisoParecidos = soParecidos
+        ? `<div class="vazio">Não achei “${escapeHtml(termo)}” exatamente${filtroComunidade ? ` em ${escapeHtml(nomeComunidade(Number(filtroComunidade)))}` : ""}. Veja se é um destes nomes parecidos.${
+            filtroComunidade ? `<br><button type="button" class="link-sel" id="btn-buscar-em-todas" style="margin-top:8px;">Procurar em todas as comunidades</button>` : ""
+          }</div>`
+        : "";
       container.innerHTML = resultados.length
         ? aviso +
+          avisoParecidos +
           resultados
             .map(
               (d) => `
-          <div class="linha-lista">
+          <div class="linha-lista linha-busca">
             <span><span class="codigo mono">${escapeHtml(d.codigo || "—")}</span> ${linkDizimista(d.id, escapeHtml(d.nome))}${
               d.comunidade_id !== comunidadeDeLancamento()
                 ? ` <span class="muted">· ${escapeHtml(nomeComunidade(d.comunidade_id))}</span>`
                 : ""
-            }${d.status && d.status !== "ativo" ? ` <span class="chip alerta">${escapeHtml(d.status)}</span>` : ""}</span>
+            }${d.status && d.status !== "ativo" ? ` <span class="chip alerta">${escapeHtml(d.status)}</span>` : ""}${chipParecido(d)}</span>
             <span style="display:flex; gap:12px; flex:none;">
               ${podeCompletarCadastro(d) ? `<button class="link-sel" data-completar-id="${d.id}">${ehAgente() ? "completar cadastro" : "editar cadastro"}</button>` : ""}
               <button class="link-sel" data-id="${d.id}">selecionar</button>
@@ -2062,7 +2104,9 @@ function attachAbaDizimoHandlers() {
         btn.addEventListener("click", () => {
           const dizimista = state.resultadosBusca.find((d) => d.id === Number(btn.dataset.id));
           state.dizimistaSelecionado = dizimista;
+          marcarTelaDoDizimista();
           recarregarConteudo();
+          window.scrollTo({ top: 0 });
         });
       });
       container.querySelectorAll("button[data-completar-id]").forEach((btn) => {
@@ -2091,7 +2135,9 @@ function attachAbaDizimoHandlers() {
 
   document.getElementById("btn-avulso").addEventListener("click", () => {
     state.dizimistaSelecionado = "avulso";
+    marcarTelaDoDizimista();
     recarregarConteudo();
+    window.scrollTo({ top: 0 });
   });
 
   attachFormularioNovoDizimistaHandlers(state.usuario.comunidade_id || null, () => {
@@ -2137,6 +2183,7 @@ function renderAvisoCadastroIncompleto(dizimista) {
 function abrirCompletarCadastro(dizimista, voltarPara) {
   state.dizimistaCompletando = dizimista;
   state.completandoVoltarPara = voltarPara; // "busca" ou "lancar"
+  marcarTelaDoDizimista();
   recarregarConteudo();
 }
 
@@ -2195,6 +2242,7 @@ function attachFormularioCompletarCadastroHandlers() {
     const voltarPara = state.completandoVoltarPara;
     state.dizimistaCompletando = null;
     if (voltarPara === "lancar" && dizimistaAtualizado) state.dizimistaSelecionado = dizimistaAtualizado;
+    if (!state.dizimistaSelecionado) esquecerTelaDoDizimista();
     recarregarConteudo();
   };
   document.getElementById("ag-voltar").addEventListener("click", () => sair(null));
@@ -2247,6 +2295,23 @@ function attachFormularioCompletarCadastroHandlers() {
   });
 }
 
+/* Meses de referência em botões: os 5 anteriores, o atual (já marcado) e os 2 próximos. */
+function renderEscolhaDeMeses() {
+  const nomes = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const hoje = new Date();
+  const botoes = [-5, -4, -3, -2, -1, 0, 1, 2].map((d) => {
+    const mes = new Date(hoje.getFullYear(), hoje.getMonth() + d, 1);
+    // mês de outro ano leva o ano junto ("jan/27"), para não confundir na virada
+    const texto = nomes[mes.getMonth()] + (mes.getFullYear() !== hoje.getFullYear() ? "/" + String(mes.getFullYear()).slice(2) : "");
+    return `<button type="button" data-mes="${texto}" class="${d === 0 ? "ativo" : ""}" aria-pressed="${d === 0}">${texto}</button>`;
+  });
+  return `
+    <div class="campo">
+      <label>Mês de referência (pode marcar mais de um)</label>
+      <div class="meses-grade" id="ct-meses" role="group" aria-label="Mês de referência">${botoes.join("")}</div>
+    </div>`;
+}
+
 function renderFormularioContribuicao(dizimista, avulso) {
   return `
     <div class="cartao">
@@ -2270,7 +2335,7 @@ function renderFormularioContribuicao(dizimista, avulso) {
           <div class="campo"><label>Valor (R$) *</label><input type="number" step="0.01" min="0.01" id="ct-valor" required /></div>
           <div class="campo"><label>Data do pagamento *</label><input type="date" id="ct-data" value="${hojeISO()}" ${atributosDataLancamento()} required /></div>
         </div>
-        <div class="campo"><label>Meses de referência (opcional)</label><input type="text" id="ct-meses" placeholder="ex: jul e ago" /></div>
+        ${renderEscolhaDeMeses()}
         <div class="pill-toggle" id="ct-forma-toggle">
           <button type="button" data-forma="dinheiro" class="ativo">Dinheiro</button>
           <button type="button" data-forma="pix">Pix</button>
@@ -2291,7 +2356,12 @@ function attachFormularioContribuicaoHandlers() {
 
   document.getElementById("btn-voltar").addEventListener("click", () => {
     state.dizimistaSelecionado = null;
+    esquecerTelaDoDizimista();
     recarregarConteudo();
+  });
+
+  document.querySelectorAll("#ct-meses button").forEach((btn) => {
+    btn.addEventListener("click", () => btn.setAttribute("aria-pressed", btn.classList.toggle("ativo")));
   });
 
   let formaSelecionada = "dinheiro";
@@ -2320,7 +2390,7 @@ function attachFormularioContribuicaoHandlers() {
       comunidade_id: comunidadeId,
       valor: parseFloat(document.getElementById("ct-valor").value),
       data_pagamento: document.getElementById("ct-data").value,
-      meses_referencia: document.getElementById("ct-meses").value.trim() || null,
+      meses_referencia: [...document.querySelectorAll("#ct-meses button.ativo")].map((b) => b.dataset.mes).join(", ") || null,
       forma_pagamento: formaSelecionada,
     };
     if (!(corpo.valor > 0)) {
@@ -2338,10 +2408,17 @@ function attachFormularioContribuicaoHandlers() {
     botao.disabled = true;
     botao.textContent = "Lançando...";
     try {
+      const quem = avulso ? corpo.nome_avulso : state.dizimistaSelecionado.nome;
       await lancarDizimoConfirmandoSituacao(corpo);
-      mostrarAviso(`Dízimo de ${fmtMoeda(corpo.valor)} lançado.`);
-      document.getElementById("form-contribuicao").reset();
-      restaurarCampoComunidadeLancamento();
+      mostrarAviso(`Dízimo de ${fmtMoeda(corpo.valor)} lançado para ${quem}.`);
+      // volta para a busca, limpa e pronta para a próxima pessoa
+      state.dizimistaSelecionado = null;
+      state.buscaDizimista = "";
+      esquecerTelaDoDizimista();
+      recarregarConteudo();
+      window.scrollTo({ top: 0 });
+      const campoBusca = document.getElementById("busca-dizimista");
+      if (campoBusca) campoBusca.focus({ preventScroll: true });
     } catch (err) {
       erroDiv.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
     } finally {
@@ -3603,12 +3680,17 @@ async function carregarCompletude() {
   }
 }
 
+/* Resultado de busca cujo nome é só parecido com o digitado (erro de digitação). */
+function chipParecido(d) {
+  return d.aproximado ? ` <span class="chip alerta">nome parecido</span>` : "";
+}
+
 function _linhaCadastroDizimista(d) {
   return `
     <div class="linha-lista">
       <span>
         <span class="codigo mono">${escapeHtml(d.codigo || "—")}</span> ${linkDizimista(d.id, escapeHtml(d.nome))}
-        <span class="muted"> · ${escapeHtml(nomeComunidade(d.comunidade_id))}${d.status !== "ativo" ? " · " + escapeHtml(d.status) : ""}</span>
+        <span class="muted"> · ${escapeHtml(nomeComunidade(d.comunidade_id))}${d.status !== "ativo" ? " · " + escapeHtml(d.status) : ""}</span>${chipParecido(d)}
       </span>
       <button class="link-sel" data-editar-id="${d.id}">editar</button>
     </div>`;
