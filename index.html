@@ -4,6 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="theme-color" content="#1C1712" />
+<link rel="icon" type="image/png" href="assets/icon-192.png" />
+<link rel="apple-touch-icon" href="assets/icon-192.png" />
 <title>Dízimo — Paróquia São Miguel Arcanjo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -454,6 +456,10 @@
     .dialogo-acoes .btn { width: 100%; }
     .cartao.an-cartao { padding: 12px 12px 4px; }
   }
+
+  /* tela Por comunidade: o acumulado é o primeiro cartão (a regra de cima joga o 3º cartão pro topo) */
+  .pc-metricas > .metrica:nth-child(3):last-child { order: 0; grid-column: auto; }
+  @media (max-width: 720px) { .pc-metricas > .metrica:first-child { grid-column: 1 / -1; } }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
@@ -985,6 +991,52 @@ function iniciaisDoNome(nome) {
   return (partes[0][0] + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase();
 }
 
+/* ---- Instalar no computador (como um programa) ----
+   Só para quem usa computador: no celular nada é oferecido (nem janela, nem aviso). O sistema não guarda
+   nada offline; "instalar" só cria o atalho/janela própria do programa. A oferta fica discreta, num item
+   do menu "Minha conta", e o navegador só mostra a confirmação dele depois que a pessoa clica. */
+function ehComputador() {
+  const ua = navigator.userAgent || "";
+  const celular = (navigator.userAgentData && navigator.userAgentData.mobile) || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  return !celular && window.matchMedia("(pointer: fine)").matches;
+}
+function jaInstalado() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+(function prepararInstalacao() {
+  // o navegador do celular costuma mostrar uma faixa "instalar" sozinho: barramos sempre
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    if (!ehComputador() || jaInstalado()) return;
+    window._pedidoInstalar = e;
+    atualizarBotaoInstalar();
+  });
+  window.addEventListener("appinstalled", () => {
+    window._pedidoInstalar = null;
+    atualizarBotaoInstalar();
+  });
+  // no celular nem o arquivo de instalação é anunciado: sem ele, o navegador não oferece nada
+  if (ehComputador() && !jaInstalado() && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = "manifest.webmanifest";
+    document.head.appendChild(link);
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+})();
+function atualizarBotaoInstalar() {
+  const botao = document.getElementById("btn-instalar");
+  if (botao) botao.hidden = !window._pedidoInstalar;
+}
+async function instalarNoComputador() {
+  const pedido = window._pedidoInstalar;
+  if (!pedido) return;
+  pedido.prompt();
+  await pedido.userChoice.catch(() => {});
+  window._pedidoInstalar = null; // o navegador só deixa usar cada pedido uma vez
+  atualizarBotaoInstalar();
+}
+
 function fecharMenuConta() {
   const menu = document.getElementById("conta-menu");
   const botao = document.getElementById("btn-conta");
@@ -1049,7 +1101,7 @@ function gruposDeNavegacao() {
   grupos.push({
       icone: "relatorios",
       rotulo: "Relatórios",
-      abas: [["consolidado", "Consolidado"], ["balanco", "Balanço"], ["estatisticas", "Estatísticas"], ["lancamentos", "Lançamentos"]],
+      abas: [["consolidado", "Consolidado"], ["balanco", "Balanço"], ["porcomunidade", "Por comunidade"], ["estatisticas", "Estatísticas"], ["lancamentos", "Lançamentos"]],
   });
   // o pároco só consulta: sem a tela de cadastros (editar, excluir, usuários, importação)
   if (perfil !== "paroco") grupos.push({ icone: "cadastros", rotulo: "Cadastros", abas: [["cadastros", "Cadastros"]] });
@@ -1330,6 +1382,7 @@ function renderShell() {
         <div class="conta-menu" id="conta-menu" role="menu" hidden>
           <div class="conta-quem">${escapeHtml(state.usuario.nome)}<small>${escapeHtml(subtitulo)}</small></div>
           <button type="button" role="menuitem" id="btn-trocar-senha">Trocar senha</button>
+          <button type="button" role="menuitem" id="btn-instalar" hidden>Instalar no computador</button>
           <button type="button" role="menuitem" id="btn-sair">Sair</button>
         </div>
       </div>
@@ -1344,6 +1397,8 @@ function renderShell() {
 
 function attachShellHandlers() {
   document.getElementById("btn-sair").addEventListener("click", logout);
+  document.getElementById("btn-instalar").addEventListener("click", instalarNoComputador);
+  atualizarBotaoInstalar();
   if (!window._perfilDelegado) {
     window._perfilDelegado = true;
     document.body.addEventListener("click", (e) => {
@@ -2659,6 +2714,7 @@ function renderGestao() {
   if (state.abaSecretaria === "ofertorio") return renderAbaOfertorio();
   if (state.abaSecretaria === "consolidado") return renderConsolidado();
   if (state.abaSecretaria === "balanco") return renderBalanco();
+  if (state.abaSecretaria === "porcomunidade") return renderPorComunidade();
   if (state.abaSecretaria === "estatisticas") return renderEstatisticas();
   if (state.abaSecretaria === "lancamentos") return renderLancamentos();
   if (state.abaSecretaria === "cadastros") return renderCadastros();
@@ -2672,6 +2728,7 @@ function attachGestaoHandlers() {
   if (state.abaSecretaria === "ofertorio") attachAbaOfertorioHandlers();
   if (state.abaSecretaria === "consolidado") attachConsolidadoHandlers();
   if (state.abaSecretaria === "balanco") attachBalancoHandlers();
+  if (state.abaSecretaria === "porcomunidade") attachPorComunidadeHandlers();
   if (state.abaSecretaria === "estatisticas") attachEstatisticasHandlers();
   if (state.abaSecretaria === "lancamentos") attachLancamentosHandlers();
   if (state.abaSecretaria === "cadastros") attachCadastrosHandlers();
@@ -2914,7 +2971,10 @@ async function baixarArquivoProtegido(btn, url, nomeArquivo, mensagemGerando) {
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = nomeArquivo;
+    // o servidor manda o nome certo (tipo, comunidade e período); o nome passado aqui é só o plano B
+    const dispo = res.headers.get("Content-Disposition") || "";
+    const doServidor = /filename="([^"]+)"/.exec(dispo);
+    a.download = (doServidor && doServidor[1]) || nomeArquivo;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -3015,7 +3075,11 @@ function _shellBalancoTendencia() {
     <div class="cartao">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
         <h2 style="margin:0;">Detalhamento</h2>
-        <button class="btn outline small" id="btn-pdf-balanco">Exportar PDF</button>
+        <div style="display:flex; gap:10px; align-items:center;">
+          <label style="font-size:13px; display:flex; gap:5px; align-items:center;" title="Inclui a divisão do dízimo em dinheiro, Pix e cartão (vale para o PDF e para o Excel)"><input type="checkbox" id="bl-pdf-completo"> Versão completa</label>
+          <button class="btn outline small" id="btn-pdf-balanco">Exportar PDF</button>
+          <button class="btn outline small" id="btn-exportar-comparativo">Exportar Excel</button>
+        </div>
       </div>
       <div id="bl-tabela"></div>
     </div>
@@ -3037,7 +3101,8 @@ function _shellBalancoComparativo() {
     <div class="cartao">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
         <h2 style="margin:0;">Detalhamento</h2>
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label style="font-size:13px; display:flex; gap:5px; align-items:center;" title="Inclui a divisão do dízimo em dinheiro, Pix e cartão (vale para o PDF e para o Excel)"><input type="checkbox" id="bl-pdf-completo"> Versão completa</label>
           <button class="btn outline small" id="btn-pdf-balanco">Exportar PDF</button>
           <button class="btn outline small" id="btn-exportar-comparativo">Exportar Excel</button>
         </div>
@@ -3088,7 +3153,7 @@ async function carregarBalancoTendencia() {
                   <div class="serie-segmento" style="height:${alturaOfertorio}px; background:var(--gold);"></div>
                   <div class="serie-segmento" style="height:${alturaDizimo}px; background:var(--dark);"></div>
                 </div>
-                <div class="serie-label">${escapeHtml(p.label)}</div>
+                <div class="serie-label">${escapeHtml(p.label)}${p.periodo_fim > hojeISO() ? "*" : ""}</div>
               </div>
             `;
           })
@@ -3099,13 +3164,13 @@ async function carregarBalancoTendencia() {
     tabelaDiv.innerHTML = `
       <div style="overflow-x:auto;">
       <table class="relatorio">
-        <thead><tr><th>Período</th><th>Dízimo</th><th>Ofertório</th><th>Total</th></tr></thead>
+        <thead><tr><th>Semana (domingo)</th><th>Dízimo</th><th>Ofertório</th><th>Total</th></tr></thead>
         <tbody>
           ${dados.periodos
             .map(
               (p) => `
             <tr>
-              <td>${escapeHtml(p.label)}</td>
+              <td>${escapeHtml(p.label)}${p.periodo_fim > hojeISO() ? "* <span class=\"muted\">(em andamento)</span>" : ""}</td>
               <td class="num">${fmtMoeda(p.total_dizimo)}</td>
               <td class="num">${fmtMoeda(p.total_ofertorio)}</td>
               <td class="num" style="font-weight:700;">${fmtMoeda(p.total_geral)}</td>
@@ -3188,15 +3253,6 @@ async function carregarBalancoComparativo(granularidade) {
       </div>
     `;
 
-    const btnExportar = document.getElementById("btn-exportar-comparativo");
-    if (btnExportar) {
-      btnExportar.onclick = () => {
-        const url =
-          `${API_BASE}/relatorios/comparativo-periodo/exportar?granularidade=${granularidade}&periodos=${qtd}` +
-          (comunidadeId ? `&comunidade_id=${comunidadeId}` : "");
-        baixarArquivoProtegido(btnExportar, url, `balanco-comparativo-${granularidade}.xlsx`);
-      };
-    }
   } catch (err) {
     graficoDiv.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
   }
@@ -3234,8 +3290,21 @@ function attachBalancoHandlers() {
     btnPdf.addEventListener("click", () => {
       const granularidade = document.getElementById("bl-granularidade").value;
       const comunidadeId = document.getElementById("bl-comunidade").value;
-      const url = `${API_BASE}/relatorios/balanco/pdf?granularidade=${granularidade}` + (comunidadeId ? `&comunidade_id=${comunidadeId}` : "");
-      baixarArquivoProtegido(btnPdf, url, `balanco-${granularidade}.pdf`, "Gerando PDF...");
+      const completo = !!(document.getElementById("bl-pdf-completo") || {}).checked;
+      const url = `${API_BASE}/relatorios/balanco/pdf?granularidade=${granularidade}` + (comunidadeId ? `&comunidade_id=${comunidadeId}` : "") + (completo ? "&completo=true" : "");
+      // o nome final vem do servidor (tipo, comunidade e período); este é só o plano B
+      baixarArquivoProtegido(btnPdf, url, `Balanco-${granularidade}${completo ? "_completo" : ""}.pdf`, "Gerando PDF...");
+    });
+  }
+  // Excel no mesmo esquema do PDF (mesmas opções, mesmo "completo", mesmo nome de arquivo)
+  const btnExcel = document.getElementById("btn-exportar-comparativo");
+  if (btnExcel) {
+    btnExcel.addEventListener("click", () => {
+      const granularidade = document.getElementById("bl-granularidade").value;
+      const comunidadeId = document.getElementById("bl-comunidade").value;
+      const completo = !!(document.getElementById("bl-pdf-completo") || {}).checked;
+      const url = `${API_BASE}/relatorios/comparativo-periodo/exportar?granularidade=${granularidade}` + (comunidadeId ? `&comunidade_id=${comunidadeId}` : "") + (completo ? "&completo=true" : "");
+      baixarArquivoProtegido(btnExcel, url, `Balanco-${granularidade}${completo ? "_completo" : ""}.xlsx`, "Gerando Excel...");
     });
   }
   document.getElementById("bl-granularidade").addEventListener("change", () => {
@@ -3249,6 +3318,99 @@ function attachBalancoHandlers() {
   });
 }
 
+/* ---------- Dízimo por comunidade (acumulado do ano, média mensal, comparação com o ano anterior) ---------- */
+const MESES_LONGOS_PC = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+
+function renderPorComunidade() {
+  const anoAtual = new Date().getFullYear();
+  return `
+    <div class="cartao">
+      <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
+        <div class="campo" style="margin:0;"><label>Ano</label>
+          <select id="pc-ano">${[anoAtual, anoAtual - 1].map((a) => `<option value="${a}">${a}</option>`).join("")}</select>
+        </div>
+        <div class="campo" style="margin:0;"><label>Até o mês</label>
+          <select id="pc-mes">${MESES_LONGOS_PC.map((m, i) => `<option value="${i + 1}">${m}</option>`).join("")}</select>
+        </div>
+        <button type="button" class="btn outline small" id="btn-pdf-pc">Exportar PDF</button>
+        <button type="button" class="btn outline small" id="btn-excel-pc">Exportar Excel</button>
+      </div>
+      <p class="muted" style="margin:10px 0 0; font-size:12.5px;">A média por mês é o acumulado dividido pelos meses do período, e é com ela que o ano é comparado ao anterior.</p>
+    </div>
+    <div id="pc-conteudo"><div class="muted">Carregando...</div></div>
+  `;
+}
+
+function attachPorComunidadeHandlers() {
+  const selAno = document.getElementById("pc-ano");
+  const selMes = document.getElementById("pc-mes");
+  const consulta = () => `ano=${selAno.value}` + (selMes.dataset.manual ? `&ate_mes=${selMes.value}` : "");
+  async function carregar() {
+    const alvo = document.getElementById("pc-conteudo");
+    alvo.innerHTML = '<div class="muted">Carregando...</div>';
+    try {
+      const d = await api("/relatorios/dizimo-por-comunidade?" + consulta());
+      if (!selMes.dataset.manual) selMes.value = String(d.ate_mes); // mostra o mês que o servidor escolheu (último mês fechado)
+      const pct = (v) => (v === null || v === undefined ? "—" : v.toFixed(1).replace(".", ",") + "%");
+      const m = (v) => (v === null || v === undefined ? "—" : fmtMoeda(v));
+      const t = d.total;
+      const linhas = d.comunidades
+        .map(
+          (l) => `<tr>
+            <td>${escapeHtml(l.nome)}</td>
+            <td class="num">${m(l.acumulado)}</td>
+            <td class="num">${m(l.media_mensal)}</td>
+            <td class="num">${m(l.ano_anterior_media)}</td>
+            <td class="num" style="font-weight:700; color:${_corVariacao(l.variacao_media_pct)};">${_textoVariacao(l.variacao_media_pct)}</td>
+            <td class="num">${l.dizimistas ?? "—"}</td>
+            <td class="num">${m(l.media_por_dizimista_mes)}</td>
+            <td class="num">${pct(l.participacao_pct)}</td>
+          </tr>`
+        )
+        .join("");
+      alvo.innerHTML = `
+        <div class="metricas pc-metricas">
+          <div class="metrica"><div class="label">Acumulado ${d.ano}</div><div class="valor">${m(t.acumulado)}</div></div>
+          <div class="metrica"><div class="label">Média por mês</div><div class="valor">${m(t.media_mensal)}</div></div>
+          <div class="metrica"><div class="label">Média por mês em ${d.ano - 1}</div><div class="valor">${m(t.ano_anterior_media)}</div></div>
+        </div>
+        <div class="cartao">
+          <h2 style="margin-top:0;">Por comunidade <span class="muted" style="font-weight:400; font-size:14px;">· ${escapeHtml(d.periodo)}</span></h2>
+          <div style="overflow-x:auto;">
+          <table class="relatorio">
+            <thead><tr><th>Comunidade</th><th>Acumulado</th><th>Média/mês</th><th>Média/mês ${d.ano - 1}</th><th>Variação</th><th>Dizimistas</th><th>Média por dizimista</th><th>% do total</th></tr></thead>
+            <tbody>${linhas}
+              <tr style="font-weight:700; background:var(--bg);">
+                <td>TOTAL</td><td class="num">${m(t.acumulado)}</td><td class="num">${m(t.media_mensal)}</td><td class="num">${m(t.ano_anterior_media)}</td>
+                <td class="num" style="color:${_corVariacao(t.variacao_media_pct)};">${_textoVariacao(t.variacao_media_pct)}</td>
+                <td class="num">${t.dizimistas ?? "—"}</td><td class="num">${m(t.media_por_dizimista_mes)}</td><td class="num">100%</td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+        <div class="cartao">
+          <h2 style="margin-top:0;">Histórico do dízimo da paróquia</h2>
+          <div style="overflow-x:auto;">
+          <table class="relatorio">
+            <thead><tr><th>Ano</th><th>Dízimo</th><th>Meses</th><th>Média por mês</th><th>Origem</th></tr></thead>
+            <tbody>${d.historico.map((h) => `<tr><td>${h.ano}${h.ano === d.ano ? "*" : ""}</td><td class="num">${fmtMoeda(h.valor)}</td><td class="num">${h.meses}</td><td class="num">${fmtMoeda(h.media_mensal)}</td><td>${escapeHtml(h.fonte)}</td></tr>`).join("")}</tbody>
+          </table>
+          </div>
+          ${d.avisos.map((a) => `<p class="muted" style="font-size:12.5px; margin:10px 0 0;">${escapeHtml(a)}</p>`).join("")}
+        </div>`;
+    } catch (err) {
+      alvo.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
+    }
+  }
+  selAno.addEventListener("change", () => { delete selMes.dataset.manual; carregar(); });
+  selMes.addEventListener("change", () => { selMes.dataset.manual = "1"; carregar(); });
+  document.getElementById("btn-pdf-pc").addEventListener("click", (e) =>
+    baixarArquivoProtegido(e.target, `${API_BASE}/relatorios/dizimo-por-comunidade/pdf?${consulta()}`, "Dizimo-por-comunidade.pdf", "Gerando PDF..."));
+  document.getElementById("btn-excel-pc").addEventListener("click", (e) =>
+    baixarArquivoProtegido(e.target, `${API_BASE}/relatorios/dizimo-por-comunidade/excel?${consulta()}`, "Dizimo-por-comunidade.xlsx", "Gerando Excel..."));
+  carregar();
+}
 /* ---------- Estatísticas (adesão, média, comparativo, inadimplência) ---------- */
 function renderEstatisticas() {
   return `
