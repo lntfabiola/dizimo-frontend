@@ -514,7 +514,9 @@ const state = {
   balancoComunidade: "",
   estatisticasComunidade: "",
   estatisticasSepararComunidade: true,
-  inadimplentesMeses: 3,
+  inadimplentesMeses: 1,
+  estatisticasMes: "", // "aaaa-mm"; vazio = mês atual
+  folhaDe: "", // agente informado pela secretaria/tesoureiro ao passar uma folha
   aniversarioComunidade: "",
   cadastroPagina: 0,
   buscaPagina: 0,
@@ -595,6 +597,23 @@ async function erroDeHttp(res) {
 
 /* Lançar dízimo: se o dizimista está inativo/falecido, o servidor pede confirmação. */
 async function lancarDizimoConfirmandoSituacao(corpo) {
+  if (ehAgente()) {
+    const campo = document.getElementById("ct-agente");
+    const nome = campo ? campo.value.trim().replace(/\s+/g, " ") : nomeDoAgente();
+    if (!nome) {
+      if (!campo) recarregarConteudo(); // mudou o dia com a tela aberta: pergunta de novo
+      throw new Error("Diga quem está lançando antes de continuar.");
+    }
+    if (campo) guardarNomeDoAgente(nome); // só para sugerir da próxima vez
+    corpo = { ...corpo, agente_nome: nome };
+  } else {
+    const campo = document.getElementById("ct-agente");
+    state.folhaDe = campo ? campo.value.trim().replace(/\s+/g, " ") : "";
+    if (state.folhaDe) {
+      guardarNomeDoAgente(state.folhaDe);
+      corpo = { ...corpo, agente_nome: state.folhaDe };
+    }
+  }
   try {
     return await api("/contribuicoes", { method: "POST", body: { ...corpo } });
   } catch (err) {
@@ -660,6 +679,7 @@ function logout() {
   state.buscaDizimista = "";
   state.abaTesoureiro = "dizimo";
   state.abaCadastros = "dizimistas";
+  state.folhaDe = "";
   localStorage.removeItem("dizimo_token");
   render();
 }
@@ -804,7 +824,7 @@ async function abrirPerfilDizimista(id) {
           <div class="metrica"><div class="label">Lançamentos</div><div class="valor">${d.qtd_contribuicoes}</div></div>
         </div>`}
         <div class="perfil-grid">
-          ${campo("CPF", escapeHtml(d.cpf_mascarado))}
+          ${campo("CPF", escapeHtml(d.cpf_mascarado) + (d.cpf_mascarado && ehGestao() ? ` <button type="button" class="link-sel" id="perfil-revelar-cpf">mostrar</button>` : ""))}
           ${campo("Telefone", escapeHtml(d.telefone))}
           ${campo("Nascimento", d.data_nascimento ? fmtDataBR(d.data_nascimento) : "—")}
           ${campo("CEP", escapeHtml(d.cep))}
@@ -819,6 +839,16 @@ async function abrirPerfilDizimista(id) {
         }
       </div>`;
     modal.querySelector("#perfil-close").addEventListener("click", fecharPerfilDizimista);
+    const revelar = modal.querySelector("#perfil-revelar-cpf");
+    if (revelar)
+      revelar.addEventListener("click", async () => {
+        try {
+          const { cpf } = await api(`/dizimistas/${d.id}/cpf`);
+          revelar.parentElement.textContent = cpf;
+        } catch (err) {
+          mostrarAviso(err.message, "erro");
+        }
+      });
   } catch (err) {
     const body = host.querySelector(".perfil-body");
     if (body) body.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
@@ -1103,8 +1133,8 @@ function gruposDeNavegacao() {
       rotulo: "Relatórios",
       abas: [["consolidado", "Consolidado"], ["balanco", "Balanço"], ["porcomunidade", "Por comunidade"], ["estatisticas", "Estatísticas"], ["lancamentos", "Lançamentos"]],
   });
-  // o pároco só consulta: sem a tela de cadastros (editar, excluir, usuários, importação)
-  if (perfil !== "paroco") grupos.push({ icone: "cadastros", rotulo: "Cadastros", abas: [["cadastros", "Cadastros"]] });
+  // o pároco vê os mesmos dados da secretaria; em Cadastros, sem os botões de alterar
+  grupos.push({ icone: "cadastros", rotulo: "Cadastros", abas: [["cadastros", "Cadastros"]] });
   grupos.push({ icone: "aniversarios", rotulo: "Aniversários", abas: [["aniversarios", "Aniversários"]] });
   grupos.push({ icone: "atividades", rotulo: "Atividades", abas: [["atividades", "Atividades"]] });
   return { chave: "abaSecretaria", grupos };
@@ -1241,6 +1271,53 @@ function ehAgente() {
   return state.usuario && state.usuario.perfil === "agente";
 }
 
+/* O login de agente é dividido entre várias pessoas: cada uma diz o nome ao começar o dia,
+   e os lançamentos levam esse nome (prestação de contas). No celular/tablet o nome fica guardado
+   no dia; no computador, que é dividido, o último nome vem preenchido em cada lançamento, à vista
+   pra quem for usar conferir. */
+function ehComputador() {
+  return !window.matchMedia("(pointer: coarse)").matches; // celular e tablet são "coarse"
+}
+
+function nomeDoAgente() {
+  try {
+    const salvo = JSON.parse(localStorage.getItem("agente-do-dia") || "null");
+    return salvo && salvo.usuario === state.usuario.id && salvo.data === hojeISO() ? salvo.nome : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function agentesConhecidos() {
+  try {
+    return JSON.parse(localStorage.getItem(`agentes-${state.usuario.id}`) || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+
+function guardarNomeDoAgente(nome) {
+  localStorage.setItem("agente-do-dia", JSON.stringify({ usuario: state.usuario.id, data: hojeISO(), nome }));
+  const outros = agentesConhecidos().filter((n) => n.toLowerCase() !== nome.toLowerCase());
+  localStorage.setItem(`agentes-${state.usuario.id}`, JSON.stringify([nome, ...outros].slice(0, 15)));
+}
+
+function renderPerguntaDoAgente() {
+  return `
+    <div class="cartao">
+      <h2>De quem são os lançamentos de hoje?</h2>
+      <p class="muted">O nome de quem recebeu o dízimo vai junto em cada lançamento, para a prestação de contas. Se for passar a folha de outra pessoa, coloque o nome dela.</p>
+      <form id="form-agente">
+        <div class="campo">
+          <label for="agente-nome">Nome do agente</label>
+          <input type="text" id="agente-nome" list="agentes-lista" maxlength="80" autocomplete="off" required />
+          <datalist id="agentes-lista">${agentesConhecidos().map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
+        </div>
+        <button type="submit" class="btn full">Começar a lançar</button>
+      </form>
+    </div>`;
+}
+
 /* Comunidade em que o dinheiro é recebido: a do próprio tesoureiro/agente. Mesmo quando vem
    um dizimista de outra comunidade, o dízimo é lançado aqui (o servidor também confere). */
 function comunidadeDeLancamento() {
@@ -1249,6 +1326,10 @@ function comunidadeDeLancamento() {
     return Number(sel ? sel.value : state.comunidadeLancamento) || null;
   }
   return state.usuario.comunidade_id || null;
+}
+
+function soConsulta() {
+  return state.usuario.perfil === "paroco";
 }
 
 function ehGestao() {
@@ -1522,6 +1603,7 @@ function renderSeletorComunidadeDaBusca() {
 
 /* ---------- Aba Dízimo ---------- */
 function renderAbaDizimo() {
+  if (ehAgente() && !ehComputador() && !nomeDoAgente()) return renderPerguntaDoAgente();
   if (state.dizimistaCompletando) return renderFormularioCompletarCadastro(state.dizimistaCompletando);
   if (state.dizimistaSelecionado === "avulso") {
     return renderFormularioContribuicao(null, true);
@@ -1530,6 +1612,7 @@ function renderAbaDizimo() {
     return renderFormularioContribuicao(state.dizimistaSelecionado, false);
   }
   return `
+    ${ehAgente() && !ehComputador() ? `<div class="muted" style="margin-bottom:10px;">Lançamentos de <strong>${escapeHtml(nomeDoAgente())}</strong> · <button type="button" class="link-sel" id="btn-trocar-agente">trocar</button></div>` : ""}
     ${ehAgente() && !state.usuario.comunidade_id ? `<div class="erro" style="margin-bottom:14px;">Seu login de agente não está ligado a uma comunidade. Peça à secretaria para ajustar em Cadastros → Usuários.</div>` : ""}
     <div class="cartao">
       <h2>Buscar dizimista</h2>
@@ -1563,6 +1646,7 @@ function renderCartaoMeuResumo() {
       <div class="recolhivel-corpo">
       <p class="muted">PDF só com o dízimo que você lançou no dia, para prestar contas ao tesoureiro.</p>
       <div class="campo" style="max-width:220px;"><label>Data</label><input type="date" id="mr-data" value="${hojeISO()}" max="${hojeISO()}" /></div>
+      ${ehComputador() ? `<div class="campo" style="max-width:320px;"><label>Nome (em branco: todos deste login)</label><input type="text" id="mr-agente" maxlength="80" autocomplete="off" /></div>` : ""}
       <button class="btn full" id="btn-meu-resumo">Gerar meu resumo do dia (PDF)</button>
       </div>
     </details>`;
@@ -1573,7 +1657,7 @@ function attachMeuResumoHandlers() {
   if (!btn) return;
   btn.addEventListener("click", () => {
     const data = document.getElementById("mr-data").value || hojeISO();
-    baixarArquivoProtegido(btn, `${API_BASE}/meus-relatorios/resumo-dia?data=${data}`, `meu-resumo-${data}.pdf`, "Gerando PDF...");
+    baixarArquivoProtegido(btn, `${API_BASE}/meus-relatorios/resumo-dia?data=${data}&agente=${encodeURIComponent(document.getElementById("mr-agente") ? document.getElementById("mr-agente").value.trim() : nomeDoAgente())}`, `meu-resumo-${data}.pdf`, "Gerando PDF...");
   });
 }
 
@@ -1792,6 +1876,8 @@ async function carregarListaContribuicoes() {
       const hoje = lista.filter((c) => c.data_pagamento === hojeISO());
       const soma = (itens) => itens.reduce((t, c) => t + Number(c.valor), 0);
       const meus = hoje.filter((c) => c.lancado_por === state.usuario.id);
+      // no computador: um total por pessoa; no celular: só o de quem está com o aparelho
+      const nomes = ehComputador() ? [...new Set(meus.map((c) => c.agente_nome || "sem nome"))].sort() : [nomeDoAgente()];
       const daForma = (itens, forma) =>
         soma(itens.filter((c) => (forma === "cartao" ? ["cartao", "outro"].includes(c.forma_pagamento) : c.forma_pagamento === forma)));
       const porForma = (itens) => ({ dinheiro: daForma(itens, "dinheiro"), pix: daForma(itens, "pix"), cartao: daForma(itens, "cartao") });
@@ -1799,8 +1885,13 @@ async function carregarListaContribuicoes() {
         <div style="margin-bottom:14px;">
           <div class="total-destaque"><div class="label">Dízimo de hoje na comunidade · ${hoje.length} lançamento${hoje.length === 1 ? "" : "s"}</div><div class="valor">${fmtMoeda(soma(hoje))}</div></div>
           ${htmlFormasPagamento(porForma(hoje))}
-          <div class="forma-titulo" style="margin-top:14px;"><span>Só os seus (${meus.length})</span><b>${fmtMoeda(soma(meus))}</b></div>
-          ${meus.length ? htmlFormasPagamento(porForma(meus), { barra: false, semZeros: true }) : ""}
+          ${nomes
+            .map((nome) => {
+              const dele = meus.filter((c) => (c.agente_nome || "sem nome") === nome);
+              return `<div class="forma-titulo" style="margin-top:14px;"><span>De ${escapeHtml(nome)} (${dele.length})</span><b>${fmtMoeda(soma(dele))}</b></div>
+                ${dele.length ? htmlFormasPagamento(porForma(dele), { barra: false, semZeros: true }) : ""}`;
+            })
+            .join("")}
         </div>`;
     }
     container.innerHTML = lista.length
@@ -1827,7 +1918,7 @@ function renderLinhaContribuicao(c, comComunidade) {
         <span class="mono" style="font-weight:700;">${fmtMoeda(c.valor)}</span>
       </div>
       <div class="muted" style="font-size:12.5px; display:flex; justify-content:space-between; align-items:center; width:100%;">
-        <span>${c.data_pagamento.split("-").reverse().join("/")} · ${formaLabel}${c.meses_referencia ? " · " + escapeHtml(c.meses_referencia) : ""}${c.lancado_por_nome ? " · lançado por " + escapeHtml(c.lancado_por_nome) : ""}</span>
+        <span>${c.data_pagamento.split("-").reverse().join("/")} · ${formaLabel}${c.meses_referencia ? " · " + escapeHtml(c.meses_referencia) : ""}${c.agente_nome ? " · agente: " + escapeHtml(c.agente_nome) : c.lancado_por_nome ? " · lançado por " + escapeHtml(c.lancado_por_nome) : ""}</span>
         ${
           // agente só pode estornar o que ele mesmo lançou (o servidor também confere)
           state.usuario.perfil !== "paroco" && (state.usuario.perfil !== "agente" || c.lancado_por === state.usuario.id)
@@ -2091,6 +2182,24 @@ function attachFormularioNovoDizimistaHandlers(comunidadeIdFixo, aoSalvar) {
 }
 
 function attachAbaDizimoHandlers() {
+  const formAgente = document.getElementById("form-agente");
+  if (formAgente) {
+    formAgente.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const nome = document.getElementById("agente-nome").value.trim().replace(/\s+/g, " ");
+      if (!nome) return;
+      guardarNomeDoAgente(nome);
+      recarregarConteudo();
+    });
+    return;
+  }
+  const trocarAgente = document.getElementById("btn-trocar-agente");
+  if (trocarAgente)
+    trocarAgente.addEventListener("click", () => {
+      localStorage.removeItem("agente-do-dia");
+      state.dizimistaSelecionado = null;
+      recarregarConteudo();
+    });
   if (state.dizimistaCompletando) {
     attachFormularioCompletarCadastroHandlers();
     return;
@@ -2354,16 +2463,34 @@ function attachFormularioCompletarCadastroHandlers() {
 function renderEscolhaDeMeses() {
   const nomes = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const hoje = new Date();
-  const botoes = [-5, -4, -3, -2, -1, 0, 1, 2].map((d) => {
+  const botao = (texto, marcado) =>
+    `<button type="button" data-mes="${texto}" class="${marcado ? "ativo" : ""}" aria-pressed="${marcado}">${texto}</button>`;
+  const botoes = [-5, -4, -3, -2, -1, 0, 1, 2].flatMap((d) => {
     const mes = new Date(hoje.getFullYear(), hoje.getMonth() + d, 1);
     // mês de outro ano leva o ano junto ("jan/27"), para não confundir na virada
-    const texto = nomes[mes.getMonth()] + (mes.getFullYear() !== hoje.getFullYear() ? "/" + String(mes.getFullYear()).slice(2) : "");
-    return `<button type="button" data-mes="${texto}" class="${d === 0 ? "ativo" : ""}" aria-pressed="${d === 0}">${texto}</button>`;
+    const ano = mes.getFullYear() !== hoje.getFullYear() ? "/" + String(mes.getFullYear()).slice(2) : "";
+    const doMes = botao(nomes[mes.getMonth()] + ano, d === 0);
+    // depois de dezembro vem o 13º daquele ano
+    return mes.getMonth() === 11 ? [doMes, botao("13º" + ano, false)] : [doMes];
   });
   return `
     <div class="campo">
       <label>Mês de referência (pode marcar mais de um)</label>
       <div class="meses-grade" id="ct-meses" role="group" aria-label="Mês de referência">${botoes.join("")}</div>
+    </div>`;
+}
+
+/* Quem recebeu o dízimo (há agente que anota só no papel e outra pessoa digita). No celular do
+   agente o nome vem da tela do dia; no computador ele é pedido aqui; secretaria e tesoureiro
+   podem informar ao passar uma folha (o último nome fica preenchido, pra folha inteira). */
+function renderCampoDeQuemRecebeu() {
+  if (ehAgente() && !ehComputador()) return "";
+  const obrigatorio = ehAgente();
+  return `
+    <div class="campo">
+      <label for="ct-agente">${obrigatorio ? "Quem recebeu o dízimo *" : "Agente que recebeu (opcional)"}</label>
+      <input type="text" id="ct-agente" list="agentes-lista" maxlength="80" autocomplete="off" value="${escapeHtml(obrigatorio ? nomeDoAgente() : state.folhaDe || "")}" ${obrigatorio ? "required" : ""} />
+      <datalist id="agentes-lista">${agentesConhecidos().map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
     </div>`;
 }
 
@@ -2384,6 +2511,7 @@ function renderFormularioContribuicao(dizimista, avulso) {
       }
       ${!avulso ? renderAvisoCadastroIncompleto(dizimista) : ""}
       <form id="form-contribuicao">
+        ${renderCampoDeQuemRecebeu()}
         ${renderCampoComunidadeLancamento()}
         ${avulso ? `<div class="campo"><label>Nome do doador *</label><input type="text" id="ct-nome-avulso" required /></div>` : ""}
         <div class="grid2">
@@ -2708,8 +2836,8 @@ function attachAbaAniversariosHandlers(comTodasComunidades) {
    VISÃO SECRETARIA / GESTÃO
    ========================================================= */
 function renderGestao() {
-  // o pároco só consulta: nunca cai na tela de Cadastros, nem por estado guardado
-  if (state.usuario.perfil === "paroco" && ["cadastros", "dizimo", "ofertorio"].includes(state.abaSecretaria)) state.abaSecretaria = "consolidado";
+  // o pároco só consulta: nunca cai nas telas de lançar, nem por estado guardado
+  if (state.usuario.perfil === "paroco" && ["dizimo", "ofertorio"].includes(state.abaSecretaria)) state.abaSecretaria = "consolidado";
   if (state.abaSecretaria === "dizimo") return renderAbaDizimo();
   if (state.abaSecretaria === "ofertorio") return renderAbaOfertorio();
   if (state.abaSecretaria === "consolidado") return renderConsolidado();
@@ -3412,6 +3540,30 @@ function attachPorComunidadeHandlers() {
   carregar();
 }
 /* ---------- Estatísticas (adesão, média, comparativo, inadimplência) ---------- */
+const NOMES_MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+function _opcoesMesEstatisticas() {
+  const hoje = new Date();
+  const total = hoje.getMonth() + 13; // do mês atual até janeiro do ano passado
+  return Array.from({ length: total }, (_, i) => {
+    const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1);
+    const valor = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    return `<option value="${valor}" ${valor === state.estatisticasMes ? "selected" : ""}>${NOMES_MESES[d.getMonth()]}/${d.getFullYear()}</option>`;
+  }).join("");
+}
+
+/* comunidade + mês escolhidos na tela, prontos pra mandar ao servidor */
+function _filtroEstatisticas(extra = {}) {
+  const params = new URLSearchParams(extra);
+  const comunidadeId = document.getElementById("est-comunidade").value;
+  if (comunidadeId) params.set("comunidade_id", comunidadeId);
+  const [ano, mes] = document.getElementById("est-mes").value.split("-");
+  params.set("ano", ano);
+  params.set("mes", Number(mes));
+  return params;
+}
+
 function renderEstatisticas() {
   return `
     <div class="cartao">
@@ -3421,6 +3573,10 @@ function renderEstatisticas() {
           <option value="">Todas (soma geral)</option>
           ${state.comunidades.map((c) => `<option value="${c.id}">${escapeHtml(c.nome)}</option>`).join("")}
         </select>
+      </div>
+      <div class="campo" style="max-width:320px;">
+        <label>Mês</label>
+        <select id="est-mes">${_opcoesMesEstatisticas()}</select>
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:6px;">
         <label class="muted" style="display:flex; align-items:center; gap:6px; font-size:12.5px;">
@@ -3441,9 +3597,9 @@ function renderEstatisticas() {
         <h2 style="margin:0;">Inadimplentes</h2>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <select id="est-meses-inadimplente" style="width:auto; padding:6px 10px; border:1px solid var(--cream-line); border-radius:8px;">
-            <option value="1">Sem contribuir há 1 mês+</option>
+            <option value="1">Não contribuíram no mês</option>
             <option value="2">Sem contribuir há 2 meses+</option>
-            <option value="3" selected>Sem contribuir há 3 meses+</option>
+            <option value="3">Sem contribuir há 3 meses+</option>
             <option value="6">Sem contribuir há 6 meses+</option>
           </select>
           <button type="button" class="btn outline small" id="btn-pdf-inadimplentes">Exportar PDF</button>
@@ -3467,22 +3623,24 @@ async function carregarEstatisticas() {
   if (!metricasDiv) return;
   const comunidadeId = document.getElementById("est-comunidade").value;
   const query = comunidadeId ? `?comunidade_id=${comunidadeId}` : "";
+  const seletorMes = document.getElementById("est-mes");
+  const nomeMes = seletorMes.options[seletorMes.selectedIndex].text;
 
   try {
-    const est = await api("/dizimistas/estatisticas" + query);
+    const est = await api("/dizimistas/estatisticas?" + _filtroEstatisticas());
     metricasDiv.innerHTML = `
       <div class="metrica">
-        <div class="label">Taxa de adesão (mês atual)</div>
+        <div class="label">Taxa de adesão (${nomeMes})</div>
         <div class="valor">${est.taxa_adesao}%</div>
         <div class="muted" style="font-size:12.5px; margin-top:4px;">${est.dizimistas_que_contribuiram} de ${est.total_dizimistas_ativos} ativos contribuíram</div>
       </div>
       <div class="metrica">
         <div class="label">Média por contribuinte</div>
         <div class="valor">${fmtMoeda(est.media_contribuicao)}</div>
-        <div class="muted" style="font-size:12.5px; margin-top:4px;">no mês atual</div>
+        <div class="muted" style="font-size:12.5px; margin-top:4px;">em ${nomeMes}</div>
       </div>
       <div class="metrica">
-        <div class="label">Total arrecadado (dízimo, mês atual)</div>
+        <div class="label">Total arrecadado (dízimo, ${nomeMes})</div>
         <div class="valor">${fmtMoeda(est.total_arrecadado)}</div>
       </div>
     `;
@@ -3511,14 +3669,21 @@ async function carregarInadimplentes() {
   const container = document.getElementById("est-inadimplentes");
   if (!container) return;
   const comunidadeId = document.getElementById("est-comunidade").value;
-  const meses = document.getElementById("est-meses-inadimplente").value;
-  const params = new URLSearchParams({ meses_sem_contribuir: meses });
-  if (comunidadeId) params.set("comunidade_id", comunidadeId);
+  const params = _filtroEstatisticas({ meses_sem_contribuir: document.getElementById("est-meses-inadimplente").value });
 
   try {
     const lista = await api("/dizimistas/inadimplentes?" + params.toString());
+    const seletorMes = document.getElementById("est-mes");
+    const nomeMes = seletorMes.options[seletorMes.selectedIndex].text;
+    const porComunidade = {};
+    lista.forEach((d) => (porComunidade[d.comunidade_nome] = (porComunidade[d.comunidade_nome] || 0) + 1));
+    const resumo = `
+      <div style="margin-bottom:10px;">
+        <strong>${lista.length} ${lista.length === 1 ? "dizimista" : "dizimistas"}</strong>
+        ${!comunidadeId ? Object.keys(porComunidade).sort().map((n) => `<div class="muted" style="font-size:12.5px;">${escapeHtml(n)}: ${porComunidade[n]}</div>`).join("") : ""}
+      </div>`;
     container.innerHTML = lista.length
-      ? lista
+      ? resumo + lista
           .map(
             (d) => `
         <div class="linha-lista">
@@ -3527,21 +3692,27 @@ async function carregarInadimplentes() {
             ${!comunidadeId ? `<span class="muted"> · ${escapeHtml(d.comunidade_nome)}</span>` : ""}
           </span>
           <span class="muted" style="font-size:12px;">
-            ${d.ultima_contribuicao ? "última: " + fmtDataBR(d.ultima_contribuicao) : "nunca contribuiu"}
+            ${d.ultima_contribuicao ? "última: " + fmtDataBR(d.ultima_contribuicao) : "nenhuma contribuição até " + nomeMes}
           </span>
         </div>`
           )
           .join("")
-      : `<div class="vazio">Ninguém nessa situação — todos os ativos contribuíram dentro do prazo.</div>`;
+      : `<div class="vazio">Ninguém nessa situação — todos os ativos contribuíram no período.</div>`;
   } catch (err) {
     container.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
   }
 }
 
 function attachEstatisticasHandlers() {
+  document.getElementById("est-comunidade").value = state.estatisticasComunidade || "";
+  document.getElementById("est-meses-inadimplente").value = String(state.inadimplentesMeses);
   carregarEstatisticas();
   carregarInadimplentes();
-  document.getElementById("est-comunidade").value = state.estatisticasComunidade || "";
+  document.getElementById("est-mes").addEventListener("change", () => {
+    state.estatisticasMes = document.getElementById("est-mes").value;
+    carregarEstatisticas();
+    carregarInadimplentes();
+  });
   document.getElementById("est-comunidade").addEventListener("change", () => {
     state.estatisticasComunidade = document.getElementById("est-comunidade").value;
     carregarEstatisticas();
@@ -3553,27 +3724,20 @@ function attachEstatisticasHandlers() {
   });
   document.getElementById("btn-exportar-estatisticas").addEventListener("click", (e) => {
     const btn = e.target;
-    const comunidadeId = document.getElementById("est-comunidade").value;
-    const params = new URLSearchParams();
-    if (comunidadeId) params.set("comunidade_id", comunidadeId);
+    const params = _filtroEstatisticas();
     if (chkSeparar.checked) params.set("separar_por_comunidade", "true");
     const url = `${API_BASE}/dizimistas/estatisticas/exportar?${params.toString()}`;
     baixarArquivoProtegido(btn, url, "estatisticas-dizimo.xlsx", "Gerando Excel...");
   });
   document.getElementById("btn-pdf-estatisticas").addEventListener("click", (e) => {
-    const params = new URLSearchParams();
-    const comunidadeId = document.getElementById("est-comunidade").value;
-    if (comunidadeId) params.set("comunidade_id", comunidadeId);
+    const params = _filtroEstatisticas();
     if (chkSeparar.checked) params.set("separar_por_comunidade", "true");
     baixarArquivoProtegido(e.target, `${API_BASE}/relatorios/estatisticas/pdf?${params.toString()}`, "estatisticas-dizimo.pdf", "Gerando PDF...");
   });
   document.getElementById("btn-pdf-inadimplentes").addEventListener("click", (e) => {
-    const params = new URLSearchParams({ meses_sem_contribuir: document.getElementById("est-meses-inadimplente").value });
-    const comunidadeId = document.getElementById("est-comunidade").value;
-    if (comunidadeId) params.set("comunidade_id", comunidadeId);
+    const params = _filtroEstatisticas({ meses_sem_contribuir: document.getElementById("est-meses-inadimplente").value });
     baixarArquivoProtegido(e.target, `${API_BASE}/relatorios/inadimplentes/pdf?${params.toString()}`, "dizimistas-sem-contribuir.pdf", "Gerando PDF...");
   });
-  document.getElementById("est-meses-inadimplente").value = String(state.inadimplentesMeses);
   document.getElementById("est-meses-inadimplente").addEventListener("change", () => {
     state.inadimplentesMeses = document.getElementById("est-meses-inadimplente").value;
     carregarInadimplentes();
@@ -3633,7 +3797,7 @@ async function carregarCadastroComunidades() {
     const lista = await api("/comunidades");
     container.innerHTML = lista
       .map(
-        (c) => `
+        (c) => soConsulta() ? `<div class="linha-lista"><span>${escapeHtml(c.nome)}</span><span class="mono">${escapeHtml(c.sigla || "—")}</span></div>` : `
       <div class="linha-lista" style="gap:10px;">
         <span style="flex:1;">${escapeHtml(c.nome)}</span>
         <input type="text" data-comunidade-id="${c.id}" class="cc-sigla-input" value="${escapeHtml(c.sigla || "")}" maxlength="5" style="width:80px; text-align:center; text-transform:uppercase; border:1px solid var(--cream-line); border-radius:6px; padding:6px;" />
@@ -3685,7 +3849,7 @@ function renderCadastroDizimistas() {
     <div class="cartao">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px;">
         <h2 style="margin:0;">Dizimistas</h2>
-        <button class="btn small" id="btn-novo-dizimista">+ Novo dizimista</button>
+        ${soConsulta() ? "" : `<button class="btn small" id="btn-novo-dizimista">+ Novo dizimista</button>`}
       </div>
       <div class="grid2">
         <div class="campo">
@@ -3734,7 +3898,7 @@ function renderCadastroDizimistas() {
         <div id="et-erro" style="margin-top:10px;"></div>
       </div>
     </details>
-    <details class="cartao recolhivel">
+    <details class="cartao recolhivel" ${soConsulta() ? "hidden" : ""}>
       <summary>Zona de risco</summary>
       <div class="recolhivel-corpo">
         <p class="muted" style="margin-top:0;">Renumera o código de TODOS os dizimistas de todas as comunidades, do zero, sem lacunas. Use só se os códigos ficaram bagunçados (ex: depois de muitas exclusões). Isso não muda nome, CPF nem nenhum outro dado — só o código.</p>
@@ -3854,7 +4018,7 @@ function _linhaCadastroDizimista(d) {
         <span class="codigo mono">${escapeHtml(d.codigo || "—")}</span> ${linkDizimista(d.id, escapeHtml(d.nome))}
         <span class="muted"> · ${escapeHtml(nomeComunidade(d.comunidade_id))}${d.status !== "ativo" ? " · " + escapeHtml(d.status) : ""}</span>${chipParecido(d)}
       </span>
-      <button class="link-sel" data-editar-id="${d.id}">editar</button>
+      ${soConsulta() ? "" : `<button class="link-sel" data-editar-id="${d.id}">editar</button>`}
     </div>`;
 }
 
@@ -3950,7 +4114,7 @@ function attachCadastroDizimistasHandlers() {
     carregarCadastroDizimistas();
     carregarCompletude();
   });
-  document.getElementById("btn-novo-dizimista").addEventListener("click", () => {
+  document.getElementById("btn-novo-dizimista")?.addEventListener("click", () => {
     state.novoDizimistaAberto = true;
     document.getElementById("conteudo").innerHTML = renderGestao();
     attachGestaoHandlers();
@@ -4112,7 +4276,7 @@ function renderCadastroUsuarios() {
     <div class="cartao">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
         <h2 style="margin:0;">Usuários</h2>
-        <button class="btn small" id="btn-novo-usuario">+ Novo usuário</button>
+        ${soConsulta() ? "" : `<button class="btn small" id="btn-novo-usuario">+ Novo usuário</button>`}
       </div>
       <div id="cu-lista">Carregando...</div>
     </div>
@@ -4133,7 +4297,7 @@ async function carregarCadastroUsuarios() {
             ${escapeHtml(u.nome)}
             <span class="muted"> · ${u.login} · ${u.perfil === "secretaria" ? "secretaria" : u.perfil === "paroco" ? "pároco (somente consulta)" : (u.perfil === "agente" ? "agente · " : "") + escapeHtml(nomeComunidade(u.comunidade_id) || "sem comunidade")}${!u.ativo ? " · inativo" : ""}</span>
           </span>
-          <button class="link-sel" data-id="${u.id}">editar</button>
+          ${soConsulta() ? "" : `<button class="link-sel" data-id="${u.id}">editar</button>`}
         </div>`
           )
           .join("")
@@ -4160,7 +4324,7 @@ function attachCadastroUsuariosHandlers() {
     return;
   }
   carregarCadastroUsuarios();
-  document.getElementById("btn-novo-usuario").addEventListener("click", () => {
+  document.getElementById("btn-novo-usuario")?.addEventListener("click", () => {
     state.usuarioFormAberto = true;
     document.getElementById("conteudo").innerHTML = renderGestao();
     attachGestaoHandlers();
