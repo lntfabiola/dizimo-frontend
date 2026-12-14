@@ -1607,13 +1607,24 @@ function fixarSeletoresNaComunidadeDoTesoureiro() {
   if (sep && sep.closest("label")) sep.closest("label").style.display = "none";
 }
 
+/* Ano que sai na etiqueta. De novembro em diante as carteirinhas impressas já são do ano seguinte. */
+function campoAnoDasEtiquetas() {
+  const hoje = new Date();
+  const atual = hoje.getFullYear();
+  const escolhido = hoje.getMonth() >= 10 ? atual + 1 : atual;
+  return `<div class="campo" style="max-width:220px;"><label for="et-ano">Ano da carteirinha</label><select id="et-ano">${[atual, atual + 1]
+    .map((a) => `<option value="${a}" ${a === escolhido ? "selected" : ""}>${a}</option>`)
+    .join("")}</select></div>`;
+}
+
 function renderAbaEtiquetasTesoureiro() {
   return `
     <div class="cartao">
       <h2>Etiquetas dos dizimistas</h2>
-      <p class="muted">PDF com as etiquetas de ${escapeHtml(nomeComunidade(state.usuario.comunidade_id))} (paróquia, arquidiocese, ano, número, nome e comunidade), no formato da folha adesiva Pimaco 6180 — 30 por folha.</p>
+      <p class="muted">PDF com as etiquetas de ${escapeHtml(nomeComunidade(state.usuario.comunidade_id))} (ano, número, nome e comunidade), no formato da folha adesiva Pimaco 6180 — 30 por folha.</p>
       <div class="campo" style="display:none;"><select id="et-comunidade"><option value="${state.usuario.comunidade_id}" selected></option></select></div>
-      <div class="campo">
+      ${campoAnoDasEtiquetas()}
+          <div class="campo">
         <label><input type="checkbox" id="et-apenas-ativos" checked style="width:auto; margin-right:6px;" />Só dizimistas ativos</label>
       </div>
       <button type="button" class="btn full" id="btn-gerar-etiquetas">Gerar PDF de etiquetas</button>
@@ -4054,7 +4065,7 @@ function renderCadastroDizimistas() {
     <details class="cartao recolhivel">
       <summary>Etiquetas para carteirinha</summary>
       <div class="recolhivel-corpo">
-        <p class="muted" style="margin-top:0;">Gera um PDF com nome, código e comunidade de cada dizimista, no formato da folha adesiva Pimaco 6180 (30 por folha) — pronto pra imprimir e colar nas carteirinhas.</p>
+        <p class="muted" style="margin-top:0;">Gera um PDF com ano, número, nome e comunidade de cada dizimista, no formato da folha adesiva Pimaco 6180 (30 por folha) — pronto pra imprimir e colar nas carteirinhas.</p>
         <div class="grid2">
           <div class="campo">
             <label>Comunidade</label>
@@ -4063,6 +4074,7 @@ function renderCadastroDizimistas() {
               ${state.comunidades.map((c) => `<option value="${c.id}">${escapeHtml(c.nome)}</option>`).join("")}
             </select>
           </div>
+          ${campoAnoDasEtiquetas()}
           <div class="campo">
             <label><input type="checkbox" id="et-apenas-ativos" checked style="width:auto; margin-right:6px;" />Só dizimistas ativos</label>
           </div>
@@ -4095,7 +4107,8 @@ async function gerarEtiquetasPdf(btn) {
   btn.disabled = true;
   btn.textContent = "Gerando...";
   try {
-    const url = `${API_BASE}/dizimistas/etiquetas?comunidade_id=${comunidadeId}&apenas_ativos=${apenasAtivos}`;
+    const ano = document.getElementById("et-ano").value;
+    const url = `${API_BASE}/dizimistas/etiquetas?comunidade_id=${comunidadeId}&apenas_ativos=${apenasAtivos}&ano=${ano}`;
     const res = await fetch(url, { headers: { Authorization: "Bearer " + state.token } });
     if (res.status === 401) {
       logout();
@@ -4109,7 +4122,7 @@ async function gerarEtiquetasPdf(btn) {
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = "etiquetas.pdf";
+    a.download = `etiquetas-${ano}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
