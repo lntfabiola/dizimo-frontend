@@ -1299,17 +1299,51 @@ function renderPerguntaDoAgente() {
       ${
         lista.length
           ? `<p class="muted">Toque no seu nome. Se for passar a folha de outra pessoa, toque no nome dela.</p>
-             <div style="display:flex; flex-direction:column; gap:8px;">
+             <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
                ${lista.map((a) => `<button type="button" class="btn outline full" data-agente="${escapeHtml(a.nome)}">${escapeHtml(a.nome)}</button>`).join("")}
-             </div>
-             <p class="muted" style="font-size:12px; margin-bottom:0;">Não achou seu nome? Peça à secretaria para incluir.</p>`
-          : `<p class="muted">A lista de nomes desta comunidade ainda não foi cadastrada. Por enquanto, escreva o nome de quem recebeu.</p>
-             <form id="form-agente">
-               <div class="campo"><label for="agente-nome">Nome</label><input type="text" id="agente-nome" maxlength="80" autocomplete="off" required /></div>
-               <button type="submit" class="btn full">Começar a lançar</button>
-             </form>`
+             </div>`
+          : ""
       }
+      <form id="form-agente">
+        <div class="campo">
+          <label for="agente-nome">${lista.length ? "Seu nome não está na lista? Escreva" : "Escreva seu nome (só na primeira vez)"}</label>
+          <input type="text" id="agente-nome" maxlength="80" autocomplete="off" required />
+        </div>
+        <button type="submit" class="btn full">${lista.length ? "Incluir e começar" : "Começar a lançar"}</button>
+      </form>
     </div>`;
+}
+
+/* Nome digitado pela primeira vez: entra na lista da comunidade. Antes confere se já não está lá
+   com outra grafia ("joana" / "Joana D."), pra não virar duas pessoas na prestação de contas. */
+async function resolverNomeDigitado(texto) {
+  const semAcento = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const nome = texto
+    .trim()
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .map((p, i) => (i && /^(da|de|do|das|dos|e)$/i.test(p) ? p.toLowerCase() : p.charAt(0).toUpperCase() + p.slice(1)))
+    .join(" ");
+  if (nome.length < 2) return "";
+  const lista = agentesDaComunidade(state.usuario.comunidade_id);
+  const igual = lista.find((a) => semAcento(a.nome) === semAcento(nome));
+  if (igual) return igual.nome;
+  const parecido = lista.find((a) => semAcento(a.nome).split(" ")[0] === semAcento(nome).split(" ")[0]);
+  if (parecido) {
+    const mesma = await confirmarAcao(`Já existe "${parecido.nome}" na lista.`, {
+      titulo: "É a mesma pessoa?",
+      confirmar: `Sim, sou ${parecido.nome}`,
+      cancelar: "Não, é outra pessoa",
+    });
+    if (mesma) return parecido.nome;
+  }
+  try {
+    const novo = await api("/agentes", { method: "POST", body: { nome, comunidade_id: state.usuario.comunidade_id } });
+    state.agentes.push(novo);
+  } catch (err) {
+    await carregarAgentes(); // sem guardar na lista, o lançamento ainda sai com o nome
+  }
+  return nome;
 }
 
 function renderFaixaDoAgente() {
@@ -2261,9 +2295,13 @@ function attachAbaDizimoHandlers() {
       recarregarConteudo();
     };
     document.querySelectorAll("button[data-agente]").forEach((b) => b.addEventListener("click", () => escolher(b.dataset.agente)));
-    document.getElementById("form-agente")?.addEventListener("submit", (e) => {
+    document.getElementById("form-agente")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const nome = document.getElementById("agente-nome").value.trim().replace(/\s+/g, " ");
+      const botao = e.target.querySelector('button[type="submit"]');
+      if (botao.disabled) return;
+      botao.disabled = true;
+      const nome = await resolverNomeDigitado(document.getElementById("agente-nome").value);
+      botao.disabled = false;
       if (nome) escolher(nome);
     });
     return;
@@ -3856,7 +3894,7 @@ function renderCadastroAgentes() {
   return `
     <div class="cartao">
       <h2>Agentes</h2>
-      <p class="muted">Quem divide o login de tesoureiro ou de agente. Ao abrir o sistema, a pessoa toca no próprio nome. Não precisa de senha, e quem só anota no papel também entra na lista.</p>
+      <p class="muted">Quem divide o login de tesoureiro ou de agente. O nome entra aqui quando a pessoa digita pela primeira vez; aqui você inclui quem só anota no papel e retira nomes errados. Não precisa de senha.</p>
       ${
         soConsulta()
           ? ""
