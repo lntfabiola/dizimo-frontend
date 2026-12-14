@@ -516,7 +516,9 @@ const state = {
   estatisticasSepararComunidade: true,
   inadimplentesMeses: 1,
   estatisticasMes: "", // "aaaa-mm"; vazio = mês atual
-  folhaDe: "", // agente informado pela secretaria/tesoureiro ao passar uma folha
+  folhaDe: "", // agente informado pela secretaria ao passar uma folha
+  agentes: [], // nomes cadastrados de quem divide os logins
+  agenteAtual: "", // quem está com o aparelho; só na memória, então pergunta a cada abertura
   aniversarioComunidade: "",
   cadastroPagina: 0,
   buscaPagina: 0,
@@ -597,22 +599,16 @@ async function erroDeHttp(res) {
 
 /* Lançar dízimo: se o dizimista está inativo/falecido, o servidor pede confirmação. */
 async function lancarDizimoConfirmandoSituacao(corpo) {
-  if (ehAgente()) {
-    const campo = document.getElementById("ct-agente");
-    const nome = campo ? campo.value.trim().replace(/\s+/g, " ") : nomeDoAgente();
-    if (!nome) {
-      if (!campo) recarregarConteudo(); // mudou o dia com a tela aberta: pergunta de novo
-      throw new Error("Diga quem está lançando antes de continuar.");
+  if (loginDividido()) {
+    if (!state.agenteAtual) {
+      recarregarConteudo();
+      throw new Error("Escolha quem está lançando antes de continuar.");
     }
-    if (campo) guardarNomeDoAgente(nome); // só para sugerir da próxima vez
-    corpo = { ...corpo, agente_nome: nome };
+    corpo = { ...corpo, agente_nome: state.agenteAtual };
   } else {
     const campo = document.getElementById("ct-agente");
-    state.folhaDe = campo ? campo.value.trim().replace(/\s+/g, " ") : "";
-    if (state.folhaDe) {
-      guardarNomeDoAgente(state.folhaDe);
-      corpo = { ...corpo, agente_nome: state.folhaDe };
-    }
+    state.folhaDe = campo ? campo.value.trim() : "";
+    if (state.folhaDe) corpo = { ...corpo, agente_nome: state.folhaDe };
   }
   try {
     return await api("/contribuicoes", { method: "POST", body: { ...corpo } });
@@ -680,6 +676,8 @@ function logout() {
   state.abaTesoureiro = "dizimo";
   state.abaCadastros = "dizimistas";
   state.folhaDe = "";
+  state.agenteAtual = "";
+  state.agentes = [];
   localStorage.removeItem("dizimo_token");
   render();
 }
@@ -885,6 +883,7 @@ async function init() {
     try {
       // as duas consultas em paralelo (antes uma esperava a outra)
       [state.usuario, state.comunidades] = await Promise.all([api("/auth/eu"), api("/comunidades")]);
+      await carregarAgentes();
     } catch (e) {
       // só descarta o login guardado se ele realmente venceu; falha de rede não deve deslogar ninguém
       if (e && e.status === 401) {
@@ -1194,6 +1193,7 @@ function render() {
   }
   app.innerHTML = renderShell();
   attachShellHandlers();
+  atualizarFaixaDoAgente();
 }
 
 /* =========================================================
@@ -1240,6 +1240,7 @@ function attachLoginHandlers() {
       localStorage.setItem("dizimo_token", state.token);
       state.usuario = await api("/auth/eu");
       state.comunidades = await api("/comunidades");
+      await carregarAgentes();
       render();
     } catch (err) {
       document.getElementById("app").innerHTML = renderLogin(err.message);
@@ -1271,51 +1272,70 @@ function ehAgente() {
   return state.usuario && state.usuario.perfil === "agente";
 }
 
-/* O login de agente é dividido entre várias pessoas: cada uma diz o nome ao começar o dia,
-   e os lançamentos levam esse nome (prestação de contas). No celular/tablet o nome fica guardado
-   no dia; no computador, que é dividido, o último nome vem preenchido em cada lançamento, à vista
-   pra quem for usar conferir. */
-function ehComputador() {
-  return !window.matchMedia("(pointer: coarse)").matches; // celular e tablet são "coarse"
+/* Os logins de tesoureiro e de agente são divididos entre várias pessoas. Ao abrir o sistema,
+   quem está com o aparelho toca no próprio nome (lista cadastrada pela secretaria); o nome fica no
+   topo, com "trocar", e vai junto em cada lançamento. Não é senha: é pra prestação de contas. */
+function loginDividido() {
+  return !!state.usuario && ["agente", "tesoureiro"].includes(state.usuario.perfil);
 }
 
-function nomeDoAgente() {
+async function carregarAgentes() {
   try {
-    const salvo = JSON.parse(localStorage.getItem("agente-do-dia") || "null");
-    return salvo && salvo.usuario === state.usuario.id && salvo.data === hojeISO() ? salvo.nome : "";
+    state.agentes = await api("/agentes");
   } catch (e) {
-    return "";
+    state.agentes = []; // sem a lista, a tela deixa digitar o nome
   }
 }
 
-function agentesConhecidos() {
-  try {
-    return JSON.parse(localStorage.getItem(`agentes-${state.usuario.id}`) || "[]");
-  } catch (e) {
-    return [];
-  }
-}
-
-function guardarNomeDoAgente(nome) {
-  localStorage.setItem("agente-do-dia", JSON.stringify({ usuario: state.usuario.id, data: hojeISO(), nome }));
-  const outros = agentesConhecidos().filter((n) => n.toLowerCase() !== nome.toLowerCase());
-  localStorage.setItem(`agentes-${state.usuario.id}`, JSON.stringify([nome, ...outros].slice(0, 15)));
+function agentesDaComunidade(comunidadeId) {
+  return state.agentes.filter((a) => a.comunidade_id === Number(comunidadeId));
 }
 
 function renderPerguntaDoAgente() {
+  const lista = agentesDaComunidade(state.usuario.comunidade_id);
   return `
     <div class="cartao">
-      <h2>De quem são os lançamentos de hoje?</h2>
-      <p class="muted">O nome de quem recebeu o dízimo vai junto em cada lançamento, para a prestação de contas. Se for passar a folha de outra pessoa, coloque o nome dela.</p>
-      <form id="form-agente">
-        <div class="campo">
-          <label for="agente-nome">Nome do agente</label>
-          <input type="text" id="agente-nome" list="agentes-lista" maxlength="80" autocomplete="off" required />
-          <datalist id="agentes-lista">${agentesConhecidos().map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
-        </div>
-        <button type="submit" class="btn full">Começar a lançar</button>
-      </form>
+      <h2>Quem está lançando?</h2>
+      ${
+        lista.length
+          ? `<p class="muted">Toque no seu nome. Se for passar a folha de outra pessoa, toque no nome dela.</p>
+             <div style="display:flex; flex-direction:column; gap:8px;">
+               ${lista.map((a) => `<button type="button" class="btn outline full" data-agente="${escapeHtml(a.nome)}">${escapeHtml(a.nome)}</button>`).join("")}
+             </div>
+             <p class="muted" style="font-size:12px; margin-bottom:0;">Não achou seu nome? Peça à secretaria para incluir.</p>`
+          : `<p class="muted">A lista de nomes desta comunidade ainda não foi cadastrada. Por enquanto, escreva o nome de quem recebeu.</p>
+             <form id="form-agente">
+               <div class="campo"><label for="agente-nome">Nome</label><input type="text" id="agente-nome" maxlength="80" autocomplete="off" required /></div>
+               <button type="submit" class="btn full">Começar a lançar</button>
+             </form>`
+      }
     </div>`;
+}
+
+function renderFaixaDoAgente() {
+  if (!loginDividido()) return "";
+  return `
+    <div style="position:sticky; top:60px; z-index:30; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 16px; background:var(--cream); border-bottom:1px solid var(--cream-line); font-size:13.5px;">
+      <span>${state.agenteAtual ? `Lançando: <strong>${escapeHtml(state.agenteAtual)}</strong>` : "Ninguém escolhido ainda"}</span>
+      <button type="button" class="link-sel" id="btn-trocar-agente">${state.agenteAtual ? "trocar" : "escolher"}</button>
+    </div>`;
+}
+
+function atualizarFaixaDoAgente() {
+  const host = document.getElementById("faixa-agente");
+  if (!host) return;
+  host.innerHTML = renderFaixaDoAgente();
+  const btn = document.getElementById("btn-trocar-agente");
+  if (btn)
+    btn.addEventListener("click", async () => {
+      state.agenteAtual = "";
+      state.dizimistaSelecionado = null;
+      state.dizimistaCompletando = null;
+      state.abaTesoureiro = "dizimo";
+      await carregarAgentes(); // a secretaria pode ter acabado de incluir um nome
+      render();
+      window.scrollTo({ top: 0 });
+    });
 }
 
 /* Comunidade em que o dinheiro é recebido: a do próprio tesoureiro/agente. Mesmo quando vem
@@ -1340,6 +1360,7 @@ function ehGestao() {
 function recarregarConteudo() {
   document.getElementById("conteudo").innerHTML = ehGestao() ? renderGestao() : renderTesoureiro();
   (ehGestao() ? attachGestaoHandlers : attachTesoureiroHandlers)();
+  atualizarFaixaDoAgente();
 }
 
 /* Abrir o lançamento (ou o cadastro) de uma pessoa entra no histórico do navegador, para o
@@ -1376,7 +1397,12 @@ function renderCampoComunidadeLancamento() {
 
 function attachCampoComunidadeLancamento() {
   const sel = document.getElementById("lanc-comunidade");
-  if (sel) sel.addEventListener("change", () => (state.comunidadeLancamento = sel.value));
+  if (sel)
+    sel.addEventListener("change", () => {
+      state.comunidadeLancamento = sel.value;
+      const campo = document.getElementById("ct-agente-campo");
+      if (campo) campo.innerHTML = opcoesDeQuemRecebeu();
+    });
 }
 
 function restaurarCampoComunidadeLancamento() {
@@ -1468,6 +1494,7 @@ function renderShell() {
         </div>
       </div>
     </header>
+    <div id="faixa-agente" style="display:contents;"></div>
     <div id="nav-host">${renderNavegacao()}</div>
     <main id="conteudo">${conteudoInicial}</main>
     <footer style="text-align:center; padding:16px; font-size:12.5px; color:var(--muted);">
@@ -1603,7 +1630,7 @@ function renderSeletorComunidadeDaBusca() {
 
 /* ---------- Aba Dízimo ---------- */
 function renderAbaDizimo() {
-  if (ehAgente() && !ehComputador() && !nomeDoAgente()) return renderPerguntaDoAgente();
+  if (loginDividido() && !state.agenteAtual) return renderPerguntaDoAgente();
   if (state.dizimistaCompletando) return renderFormularioCompletarCadastro(state.dizimistaCompletando);
   if (state.dizimistaSelecionado === "avulso") {
     return renderFormularioContribuicao(null, true);
@@ -1612,7 +1639,6 @@ function renderAbaDizimo() {
     return renderFormularioContribuicao(state.dizimistaSelecionado, false);
   }
   return `
-    ${ehAgente() && !ehComputador() ? `<div class="muted" style="margin-bottom:10px;">Lançamentos de <strong>${escapeHtml(nomeDoAgente())}</strong> · <button type="button" class="link-sel" id="btn-trocar-agente">trocar</button></div>` : ""}
     ${ehAgente() && !state.usuario.comunidade_id ? `<div class="erro" style="margin-bottom:14px;">Seu login de agente não está ligado a uma comunidade. Peça à secretaria para ajustar em Cadastros → Usuários.</div>` : ""}
     <div class="cartao">
       <h2>Buscar dizimista</h2>
@@ -1646,7 +1672,6 @@ function renderCartaoMeuResumo() {
       <div class="recolhivel-corpo">
       <p class="muted">PDF só com o dízimo que você lançou no dia, para prestar contas ao tesoureiro.</p>
       <div class="campo" style="max-width:220px;"><label>Data</label><input type="date" id="mr-data" value="${hojeISO()}" max="${hojeISO()}" /></div>
-      ${ehComputador() ? `<div class="campo" style="max-width:320px;"><label>Nome (em branco: todos deste login)</label><input type="text" id="mr-agente" maxlength="80" autocomplete="off" /></div>` : ""}
       <button class="btn full" id="btn-meu-resumo">Gerar meu resumo do dia (PDF)</button>
       </div>
     </details>`;
@@ -1657,7 +1682,7 @@ function attachMeuResumoHandlers() {
   if (!btn) return;
   btn.addEventListener("click", () => {
     const data = document.getElementById("mr-data").value || hojeISO();
-    baixarArquivoProtegido(btn, `${API_BASE}/meus-relatorios/resumo-dia?data=${data}&agente=${encodeURIComponent(document.getElementById("mr-agente") ? document.getElementById("mr-agente").value.trim() : nomeDoAgente())}`, `meu-resumo-${data}.pdf`, "Gerando PDF...");
+    baixarArquivoProtegido(btn, `${API_BASE}/meus-relatorios/resumo-dia?data=${data}&agente=${encodeURIComponent(state.agenteAtual)}`, `meu-resumo-${data}.pdf`, "Gerando PDF...");
   });
 }
 
@@ -1876,8 +1901,8 @@ async function carregarListaContribuicoes() {
       const hoje = lista.filter((c) => c.data_pagamento === hojeISO());
       const soma = (itens) => itens.reduce((t, c) => t + Number(c.valor), 0);
       const meus = hoje.filter((c) => c.lancado_por === state.usuario.id);
-      // no computador: um total por pessoa; no celular: só o de quem está com o aparelho
-      const nomes = ehComputador() ? [...new Set(meus.map((c) => c.agente_nome || "sem nome"))].sort() : [nomeDoAgente()];
+      // um total por pessoa que usou o login hoje
+      const nomes = [...new Set(meus.map((c) => c.agente_nome || "sem nome"))].sort();
       const daForma = (itens, forma) =>
         soma(itens.filter((c) => (forma === "cartao" ? ["cartao", "outro"].includes(c.forma_pagamento) : c.forma_pagamento === forma)));
       const porForma = (itens) => ({ dinheiro: daForma(itens, "dinheiro"), pix: daForma(itens, "pix"), cartao: daForma(itens, "cartao") });
@@ -2182,24 +2207,19 @@ function attachFormularioNovoDizimistaHandlers(comunidadeIdFixo, aoSalvar) {
 }
 
 function attachAbaDizimoHandlers() {
-  const formAgente = document.getElementById("form-agente");
-  if (formAgente) {
-    formAgente.addEventListener("submit", (e) => {
+  if (loginDividido() && !state.agenteAtual) {
+    const escolher = (nome) => {
+      state.agenteAtual = nome;
+      recarregarConteudo();
+    };
+    document.querySelectorAll("button[data-agente]").forEach((b) => b.addEventListener("click", () => escolher(b.dataset.agente)));
+    document.getElementById("form-agente")?.addEventListener("submit", (e) => {
       e.preventDefault();
       const nome = document.getElementById("agente-nome").value.trim().replace(/\s+/g, " ");
-      if (!nome) return;
-      guardarNomeDoAgente(nome);
-      recarregarConteudo();
+      if (nome) escolher(nome);
     });
     return;
   }
-  const trocarAgente = document.getElementById("btn-trocar-agente");
-  if (trocarAgente)
-    trocarAgente.addEventListener("click", () => {
-      localStorage.removeItem("agente-do-dia");
-      state.dizimistaSelecionado = null;
-      recarregarConteudo();
-    });
   if (state.dizimistaCompletando) {
     attachFormularioCompletarCadastroHandlers();
     return;
@@ -2480,17 +2500,22 @@ function renderEscolhaDeMeses() {
     </div>`;
 }
 
-/* Quem recebeu o dízimo (há agente que anota só no papel e outra pessoa digita). No celular do
-   agente o nome vem da tela do dia; no computador ele é pedido aqui; secretaria e tesoureiro
-   podem informar ao passar uma folha (o último nome fica preenchido, pra folha inteira). */
+/* Secretaria passando uma folha: pode informar de qual agente é (fica escolhido pra folha toda). */
 function renderCampoDeQuemRecebeu() {
-  if (ehAgente() && !ehComputador()) return "";
-  const obrigatorio = ehAgente();
+  if (loginDividido()) return "";
+  return `<div id="ct-agente-campo">${opcoesDeQuemRecebeu()}</div>`;
+}
+
+function opcoesDeQuemRecebeu() {
+  const lista = agentesDaComunidade(comunidadeDeLancamento());
   return `
     <div class="campo">
-      <label for="ct-agente">${obrigatorio ? "Quem recebeu o dízimo *" : "Agente que recebeu (opcional)"}</label>
-      <input type="text" id="ct-agente" list="agentes-lista" maxlength="80" autocomplete="off" value="${escapeHtml(obrigatorio ? nomeDoAgente() : state.folhaDe || "")}" ${obrigatorio ? "required" : ""} />
-      <datalist id="agentes-lista">${agentesConhecidos().map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
+      <label for="ct-agente">Agente que recebeu (opcional)</label>
+      ${
+        lista.length
+          ? `<select id="ct-agente"><option value="">—</option>${lista.map((a) => `<option value="${escapeHtml(a.nome)}" ${a.nome === state.folhaDe ? "selected" : ""}>${escapeHtml(a.nome)}</option>`).join("")}</select>`
+          : `<input type="text" id="ct-agente" maxlength="80" autocomplete="off" value="${escapeHtml(state.folhaDe || "")}" />`
+      }
     </div>`;
 }
 
@@ -3751,12 +3776,15 @@ function renderCadastros() {
       <button data-subaba="dizimistas" class="${state.abaCadastros === "dizimistas" ? "ativo" : ""}">Dizimistas</button>
       <button data-subaba="usuarios" class="${state.abaCadastros === "usuarios" ? "ativo" : ""}">Tesoureiros / usuários</button>
       <button data-subaba="comunidades" class="${state.abaCadastros === "comunidades" ? "ativo" : ""}">Comunidades</button>
+      <button data-subaba="agentes" class="${state.abaCadastros === "agentes" ? "ativo" : ""}">Agentes</button>
     </nav>
     <div id="cadastros-conteudo">${
       state.abaCadastros === "dizimistas"
         ? renderCadastroDizimistas()
         : state.abaCadastros === "usuarios"
         ? renderCadastroUsuarios()
+        : state.abaCadastros === "agentes"
+        ? renderCadastroAgentes()
         : renderCadastroComunidades()
     }</div>
   `;
@@ -3776,7 +3804,71 @@ function attachCadastrosHandlers() {
   });
   if (state.abaCadastros === "dizimistas") attachCadastroDizimistasHandlers();
   else if (state.abaCadastros === "usuarios") attachCadastroUsuariosHandlers();
+  else if (state.abaCadastros === "agentes") attachCadastroAgentesHandlers();
   else attachCadastroComunidadesHandlers();
+}
+
+/* ----- Agentes (nomes de quem divide o login da comunidade) ----- */
+function renderCadastroAgentes() {
+  return `
+    <div class="cartao">
+      <h2>Agentes</h2>
+      <p class="muted">Quem divide o login de tesoureiro ou de agente. Ao abrir o sistema, a pessoa toca no próprio nome. Não precisa de senha, e quem só anota no papel também entra na lista.</p>
+      ${
+        soConsulta()
+          ? ""
+          : `<form id="form-novo-agente" class="grid2" style="align-items:end;">
+              <div class="campo"><label>Comunidade</label><select id="ag-com">${state.comunidades.map((c) => `<option value="${c.id}" ${String(c.id) === String(state.agenteComunidade) ? "selected" : ""}>${escapeHtml(c.nome)}</option>`).join("")}</select></div>
+              <div class="campo"><label>Nome</label><input type="text" id="ag-nome" maxlength="80" autocomplete="off" required /></div>
+              <div class="campo"><button type="submit" class="btn full">Incluir</button></div>
+            </form>`
+      }
+      <div id="ag-lista"></div>
+    </div>`;
+}
+
+function desenharListaDeAgentes() {
+  const container = document.getElementById("ag-lista");
+  if (!container) return;
+  const grupos = state.comunidades.map((c) => [c.nome, agentesDaComunidade(c.id)]).filter(([, l]) => l.length);
+  container.innerHTML = grupos.length
+    ? grupos
+        .map(
+          ([nome, lista]) => `<h2 style="margin:14px 0 4px; font-size:14px;">${escapeHtml(nome)}</h2>` +
+            lista.map((a) => `<div class="linha-lista"><span>${escapeHtml(a.nome)}</span>${soConsulta() ? "" : `<button type="button" class="link-sel" data-retirar="${a.id}" style="color:var(--brick);">retirar</button>`}</div>`).join("")
+        )
+        .join("")
+    : `<div class="vazio">Nenhum agente na lista ainda.</div>`;
+  container.querySelectorAll("button[data-retirar]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!(await confirmarAcao("Os lançamentos antigos continuam com o nome.", { titulo: "Retirar da lista?", confirmar: "Retirar" }))) return;
+      try {
+        await api(`/agentes/${btn.dataset.retirar}`, { method: "DELETE" });
+        await carregarAgentes();
+        desenharListaDeAgentes();
+      } catch (err) {
+        mostrarAviso(err.message, "erro");
+      }
+    });
+  });
+}
+
+function attachCadastroAgentesHandlers() {
+  carregarAgentes().then(desenharListaDeAgentes);
+  document.getElementById("form-novo-agente")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nome = document.getElementById("ag-nome");
+    state.agenteComunidade = document.getElementById("ag-com").value;
+    try {
+      await api("/agentes", { method: "POST", body: { nome: nome.value.trim(), comunidade_id: Number(state.agenteComunidade) } });
+      nome.value = "";
+      nome.focus();
+      await carregarAgentes();
+      desenharListaDeAgentes();
+    } catch (err) {
+      mostrarAviso(err.message, "erro");
+    }
+  });
 }
 
 /* ----- Comunidades (siglas usadas no código dos dizimistas) ----- */
