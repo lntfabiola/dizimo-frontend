@@ -1658,6 +1658,8 @@ function renderAbaDizimo() {
     ${!ehAgente() && !ehGestao() ? renderCartaoResumoDia(false) : ""}
     <div class="cartao">
       <h2>${ehAgente() ? "Dízimo de hoje e meus lançamentos" : "Últimos lançamentos de dízimo"}</h2>
+      <div id="dz-totais"></div>
+      ${htmlFiltrosDeLancamentos("dz")}
       <div id="dz-lista">Carregando...</div>
     </div>
     ${ehAgente() ? renderCartaoMeuResumo() : ""}
@@ -1894,7 +1896,8 @@ async function carregarListaContribuicoes() {
   const container = document.getElementById("dz-lista");
   if (!container) return;
   try {
-    const lista = await api("/contribuicoes");
+    // os totais de hoje vêm de uma consulta só do dia; a lista abaixo tem busca e "carregar mais"
+    const lista = ehAgente() ? await api(`/contribuicoes?data=${hojeISO()}`) : [];
     // agente: mostra quanto a comunidade recebeu hoje (de todos que lançaram), além dos lançamentos dele
     let totalHoje = "";
     if (ehAgente()) {
@@ -1919,13 +1922,58 @@ async function carregarListaContribuicoes() {
             .join("")}
         </div>`;
     }
-    container.innerHTML = lista.length
-      ? totalHoje +
-        lista
-          .slice(0, ehAgente() ? 40 : 15)
-          .map((c) => renderLinhaContribuicao(c, ehGestao()))
-          .join("")
-      : `<div class="vazio">Nenhum lançamento ainda.</div>`;
+    document.getElementById("dz-totais").innerHTML = totalHoje;
+    await mostrarLancamentos(container, { prefixo: "dz", porPagina: ehAgente() ? 40 : 15, comComunidade: ehGestao() });
+  } catch (err) {
+    container.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+/* Lista de lançamentos com busca por nome/código, por dia e "carregar mais", pra sempre dar
+   pra achar (e estornar) um lançamento antigo. Os filtros ficam fora da lista, pra não perder o
+   que foi digitado quando ela é redesenhada. */
+function htmlFiltrosDeLancamentos(prefixo) {
+  return `
+    <div class="grid2">
+      <div class="campo"><label for="${prefixo}-busca">Nome ou código</label><input type="text" id="${prefixo}-busca" autocomplete="off" placeholder="Buscar lançamento..." /></div>
+      <div class="campo"><label for="${prefixo}-dia">Só o dia (opcional)</label><input type="date" id="${prefixo}-dia" max="${hojeISO()}" /></div>
+    </div>`;
+}
+
+function ligarFiltrosDeLancamentos(prefixo, recarregar) {
+  let espera;
+  document.getElementById(`${prefixo}-busca`)?.addEventListener("input", () => {
+    clearTimeout(espera);
+    espera = setTimeout(recarregar, 350);
+  });
+  document.getElementById(`${prefixo}-dia`)?.addEventListener("change", recarregar);
+}
+
+async function mostrarLancamentos(container, { prefixo, porPagina, comunidadeId, comComunidade }, offset = 0) {
+  const params = new URLSearchParams({ limite: porPagina, offset });
+  const busca = document.getElementById(`${prefixo}-busca`)?.value.trim();
+  const dia = document.getElementById(`${prefixo}-dia`)?.value;
+  if (comunidadeId) params.set("comunidade_id", comunidadeId);
+  if (busca) params.set("busca", busca);
+  if (dia) params.set("data", dia);
+  const pedido = (container._pedido = (container._pedido || 0) + 1); // resposta atrasada de uma busca antiga é ignorada
+  try {
+    const { itens, total } = await apiComTotal("/contribuicoes?" + params.toString());
+    if (pedido !== container._pedido) return;
+    if (!offset) {
+      container.innerHTML = itens.length ? "<div></div>" : `<div class="vazio">${busca || dia ? "Nenhum lançamento com esse filtro." : "Nenhum lançamento ainda."}</div>`;
+    }
+    if (!itens.length) return;
+    container.firstElementChild.insertAdjacentHTML("beforeend", itens.map((c) => renderLinhaContribuicao(c, comComunidade)).join(""));
+    container.querySelector(".btn-mais")?.remove();
+    const mostrados = offset + itens.length;
+    if (mostrados < total) {
+      container.insertAdjacentHTML("beforeend", `<button type="button" class="btn-mais">Carregar mais (${mostrados} de ${total})</button>`);
+      container.querySelector(".btn-mais").addEventListener("click", (e) => {
+        e.target.disabled = true;
+        mostrarLancamentos(container, { prefixo, porPagina, comunidadeId, comComunidade }, mostrados);
+      });
+    }
   } catch (err) {
     container.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
   }
@@ -2313,6 +2361,7 @@ function attachAbaDizimoHandlers() {
   });
   if (state.buscaDizimista) renderizarResultados();
 
+  ligarFiltrosDeLancamentos("dz", carregarListaContribuicoes);
   carregarListaContribuicoes();
   attachResumoDiaHandlers();
   attachMeuResumoHandlers();
@@ -2947,6 +2996,7 @@ function renderLancamentos() {
     </div>
     <div class="cartao">
       <h2>Contribuições de dízimo</h2>
+      ${htmlFiltrosDeLancamentos("lc")}
       <div id="lc-lista">Carregando...</div>
     </div>
     <div class="cartao">
@@ -2969,15 +3019,7 @@ async function carregarLancamentos() {
   const container = document.getElementById("lc-lista");
   if (!container) return;
   const comunidadeId = document.getElementById("lc-comunidade").value;
-  const query = comunidadeId ? `?comunidade_id=${comunidadeId}` : "";
-  try {
-    const lista = await api("/contribuicoes" + query);
-    container.innerHTML = lista.length
-      ? lista.map((c) => renderLinhaContribuicao(c, !comunidadeId)).join("")
-      : `<div class="vazio">Nenhum lançamento encontrado.</div>`;
-  } catch (err) {
-    container.innerHTML = `<div class="erro">${escapeHtml(err.message)}</div>`;
-  }
+  await mostrarLancamentos(container, { prefixo: "lc", porPagina: 50, comunidadeId, comComunidade: !comunidadeId });
 }
 
 async function carregarOfertoriosLancados() {
@@ -3007,6 +3049,7 @@ function attachLancamentosHandlers() {
   carregarLancamentos();
   carregarOfertoriosLancados();
   carregarEstornos();
+  ligarFiltrosDeLancamentos("lc", carregarLancamentos);
   document.getElementById("lc-comunidade").addEventListener("change", () => {
     carregarLancamentos();
     carregarOfertoriosLancados();
